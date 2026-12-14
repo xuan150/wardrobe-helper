@@ -14,11 +14,11 @@
 <link rel="manifest" href="manifest.webmanifest">
 <title>穿搭小幫手</title>
 <style>
-:root { --bg:#f6f2ec; --card:#fff; --ink:#2b2622; --muted:#8c8279; --line:#e6dfd5; --accent:#7b5d48; --soft:#efe5da; --danger:#b5483d; --r:14px; color-scheme:light; }
+:root { --nav:63px; --bg:#f6f2ec; --card:#fff; --ink:#2b2622; --muted:#8c8279; --line:#e6dfd5; --accent:#7b5d48; --soft:#efe5da; --danger:#b5483d; --r:14px; color-scheme:light; }
 * { box-sizing:border-box; }
 [hidden] { display:none !important; }
 html { -webkit-text-size-adjust:100%; }
-body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; padding-bottom:calc(72px + env(safe-area-inset-bottom)); -webkit-tap-highlight-color:transparent; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; padding-bottom:calc(var(--nav) + env(safe-area-inset-bottom)); -webkit-tap-highlight-color:transparent; }
 header { position:sticky; top:0; z-index:5; background:var(--bg); padding:calc(10px + env(safe-area-inset-top)) 18px 10px; border-bottom:1px solid var(--line); }
 h1 { margin:0; font-size:20px; letter-spacing:.02em; }
 main { max-width:680px; margin:0 auto; }
@@ -80,8 +80,15 @@ label.chk input { width:auto; margin:0; }
 .pre { white-space:pre-wrap; font-size:14px; }
 .verdict { display:inline-block; font-weight:700; padding:2px 12px; border-radius:999px; font-size:14px; }
 .v0 { background:#e2efe2; color:#2f6b34; } .v1 { background:#f6ecd5; color:#8a6414; } .v2 { background:#f5dfdc; color:#9b3a30; }
-.composer { display:flex; gap:8px; margin-top:14px; }
-.composer .btn { flex:none; }
+/* 聊天輸入區：黏在畫面底部（主畫面黏在分頁列上方） */
+.dock { position:sticky; bottom:0; z-index:3; margin:16px -16px 0; padding:8px 16px calc(8px + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); }
+main .dock { bottom:calc(var(--nav) + env(safe-area-inset-bottom)); padding-bottom:8px; }
+.pad:has(> .dock), .sheet-body:has(.dock) { padding-bottom:0; }
+.dock .row { margin:0 0 8px; }
+.dock .strip { margin-bottom:6px; }
+.dock-row { display:flex; gap:8px; align-items:flex-end; }
+.dock-row textarea { flex:1; min-height:44px; max-height:40vh; resize:none; line-height:1.4; }
+.dock-row .btn { flex:none; padding:0 14px; }
 
 .style-card, .entry { background:var(--card); border-radius:var(--r); padding:14px; border:1px solid var(--line); }
 .entry { margin-bottom:12px; }
@@ -105,8 +112,9 @@ nav#tabs button b { font-size:20px; font-weight:400; line-height:1.2; }
 nav#tabs button.on { color:var(--accent); font-weight:600; }
 
 #sheet { position:fixed; inset:0; z-index:10; background:var(--bg); overflow-y:auto; -webkit-overflow-scrolling:touch; }
-.sheet-bar { position:sticky; top:0; z-index:2; background:var(--bg); padding:calc(6px + env(safe-area-inset-top)) 10px 6px; border-bottom:1px solid var(--line); }
+.sheet-bar { position:sticky; top:0; z-index:4; display:flex; justify-content:space-between; align-items:center; background:var(--bg); padding:calc(6px + env(safe-area-inset-top)) 10px 6px; border-bottom:1px solid var(--line); }
 .sheet-bar button { border:0; background:none; font:inherit; color:var(--accent); font-size:16px; padding:8px; }
+.sheet-bar .bar-save { background:var(--accent); color:#fff; border-radius:999px; padding:7px 16px; font-weight:600; }
 .sheet-body { max-width:680px; margin:0 auto; padding:16px 16px calc(40px + env(safe-area-inset-bottom)); }
 .sheet-body h2 { margin:0 0 12px; font-size:19px; }
 

@@ -157,9 +157,9 @@ async function busy(label, fn) {
     $('#busy').hidden = true;
   }
 }
-function sheet(html) {
+function sheet(html, barRight = '') {
   const s = $('#sheet');
-  s.innerHTML = `<div class="sheet-bar"><button data-act="close">✕ 關閉</button></div><div class="sheet-body">${html}</div>`;
+  s.innerHTML = `<div class="sheet-bar"><button data-act="close">✕ 關閉</button>${barRight}</div><div class="sheet-body">${html}</div>`;
   s.hidden = false;
   hydrate(s);
 }
@@ -168,6 +168,11 @@ function closeSheet() {
   ui.edit = ui.s = null;
 }
 const toBottom = () => requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight));
+// 底部輸入框隨內容長高，最多到畫面 40%
+function grow(ta) {
+  ta.style.height = 'auto';
+  ta.style.height = `${Math.min(ta.scrollHeight + 2, innerHeight * 0.4)}px`;
+}
 function toggle(set, el) {
   const id = el.dataset.id;
   set.has(id) ? set.delete(id) : set.add(id);
@@ -279,11 +284,11 @@ function chatView(chat, kind) {
   const bubbles = chat.turns.map(t => (t.me ? meBubble(t) : aiBubble(t, kind))).join('');
   const actions =
     kind === 'outfit'
-      ? '<button class="btn primary" data-act="wear">今天就穿這套</button><button class="btn" data-act="outfit-reset">重新開始</button>'
-      : '<button class="btn primary" data-act="buy-add">買了！加入衣櫃</button><button class="btn" data-act="buy-reset">換一件</button>';
+      ? '<button class="btn small primary" data-act="wear">今天就穿這套</button><button class="btn small" data-act="outfit-reset">重新開始</button>'
+      : '<button class="btn small primary" data-act="buy-add">買了！加入衣櫃</button><button class="btn small" data-act="buy-reset">換一件</button>';
   return `<div class="pad"><div class="chat">${bubbles}</div>
-  <form data-form="follow" data-kind="${kind}" class="composer"><input name="q" autocomplete="off" placeholder="${kind === 'outfit' ? '想調整什麼？例如：外套換掉' : '想追問什麼？'}"><button class="btn primary">送出</button></form>
-  <div class="row">${actions}</div></div>`;
+  <div class="dock"><div class="row">${actions}</div>
+  <form data-form="follow" data-kind="${kind}" class="dock-row"><textarea name="q" rows="1" placeholder="${kind === 'outfit' ? '想調整什麼？例如：外套換掉' : '想追問什麼？'}"></textarea><button class="btn primary">送出</button></form></div></div>`;
 }
 const meBubble = t =>
   `<div class="bubble me">${t.imgs?.length ? `<div class="strip">${t.imgs.map(u => `<img src="${esc(u)}" alt="">`).join('')}</div>` : ''}${t.text ? `<p>${esc(t.text)}</p>` : ''}</div>`;
@@ -357,10 +362,17 @@ function openStyleChat() {
     .join('');
   sheet(`<h2>${base ? `調整「${esc(base.name)}」` : '建立新風格'}</h2>
   <div class="chat">${bubbles || `<p class="hint">${base ? '說說想怎麼調整，或加新的參考圖。' : '把你整理好的風格描述貼上來，再加幾張參考圖（喜歡的穿搭照）。'}</p>`}</div>
-  ${s.pending.length ? `<div class="strip">${s.pending.map((p, k) => `<div class="thumb"><img src="${p.url}" alt=""><button class="x" data-act="style-rm" data-k="${k}">✕</button></div>`).join('')}</div>` : ''}
-  <form data-form="style-send" class="stack gap"><textarea data-bind="s.draft" placeholder="輸入文字…">${esc(s.draft)}</textarea>
-  <div class="row"><label class="btn">＋ 參考圖<input type="file" accept="image/*" multiple hidden data-change="style-imgs"></label><button class="btn primary">送出</button></div></form>
-  ${s.latest ? '<button class="btn primary block gap" data-act="style-save">就是這樣，存起來</button>' : ''}`);
+  ${s.latest ? '<p class="hint gap">滿意了就按右上角「✓ 存起來」，還想調整就繼續說。</p>' : ''}
+  <div class="dock">
+    ${s.pending.length ? `<div class="strip">${s.pending.map((p, k) => `<div class="thumb"><img src="${p.url}" alt=""><button class="x" data-act="style-rm" data-k="${k}">✕</button></div>`).join('')}</div>` : ''}
+    <form data-form="style-send" class="dock-row">
+      <label class="btn">＋圖<input type="file" accept="image/*" multiple hidden data-change="style-imgs"></label>
+      <textarea data-bind="s.draft" rows="1" placeholder="輸入文字…">${esc(s.draft)}</textarea>
+      <button class="btn primary">送出</button>
+    </form>
+  </div>`, s.latest ? '<button class="bar-save" data-act="style-save">✓ 存起來</button>' : '');
+  const ta = $('#sheet .dock textarea');
+  if (s.draft) grow(ta);
   if (s.chat.turns.length) requestAnimationFrame(() => ($('#sheet').scrollTop = 1e9));
 }
 
@@ -686,6 +698,7 @@ document.addEventListener('change', e => {
   if (files.length) CHANGE[name](files);
 });
 document.addEventListener('input', e => {
+  if (e.target.matches('.dock textarea')) grow(e.target);
   const b = e.target.dataset.bind;
   if (!b) return;
   const [o, k] = b.split('.');
