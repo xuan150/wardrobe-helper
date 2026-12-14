@@ -177,13 +177,31 @@ async function busy(label, fn) {
 // title 要先 esc 過
 function sheet(title, html, barRight = '') {
   const s = $('#sheet');
+  if (s.hidden) history.pushState({ sheet: 1 }, ''); // 留一筆紀錄，iPhone 左滑才能返回
   s.innerHTML = `<div class="sheet-bar"><button class="icon-btn" data-act="close" aria-label="返回">${ic('left')}</button><h2>${title}</h2>${barRight}</div><div class="sheet-body">${html}</div>`;
   s.hidden = false;
   hydrate(s);
 }
-function closeSheet() {
+function hideSheet() {
   $('#sheet').hidden = true;
   ui.edit = ui.s = null;
+}
+// 連同那筆紀錄一起退掉，返回鍵和左滑才會一致
+function closeSheet() {
+  hideSheet();
+  if (history.state?.sheet) history.back();
+}
+// App 自己的確認框（取代系統的 confirm／prompt）；給 value 會多一個輸入框，按確定後從 $('#ask [name=v]') 讀
+function ask(msg, { ok = '好', danger = false, value } = {}) {
+  const d = $('#ask'), f = d.querySelector('form');
+  f.querySelector('p').textContent = msg;
+  Object.assign(f.elements.ok, { textContent: ok, className: `btn ${danger ? 'danger' : 'primary'}` });
+  f.elements.v.hidden = value === undefined;
+  f.elements.v.value = value ?? '';
+  d.returnValue = '';
+  d.showModal();
+  if (value !== undefined) f.elements.v.focus();
+  return new Promise(r => d.addEventListener('close', () => r(d.returnValue === 'ok'), { once: true }));
 }
 const toBottom = () => requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight));
 // 底部輸入框隨內容長高，最多到畫面 40%
@@ -441,8 +459,8 @@ async function compressAll(files, push) {
 }
 
 const ACT = {
-  close() {
-    if (ui.s?.chat.turns.length && !confirm('風格還沒存起來，確定離開？')) return;
+  async close() {
+    if (ui.s?.chat.turns.length && !(await ask('風格還沒存起來，確定離開？', { ok: '離開' }))) return;
     closeSheet();
   },
   item: el => openItem(el.dataset.id),
@@ -460,7 +478,7 @@ const ACT = {
 
   async 'del-item'(el) {
     const it = byId(el.dataset.id);
-    if (!confirm(`確定刪除「${it.name}」？穿搭紀錄裡也會拿掉這件。`)) return;
+    if (!(await ask(`確定刪除「${it.name}」？穿搭紀錄裡也會拿掉這件。`, { ok: '刪除', danger: true }))) return;
     db.items = db.items.filter(i => i !== it);
     db.outfits.forEach(o => (o.itemIds = o.itemIds.filter(id => id !== it.id)));
     await busy('刪除中…', async () => {
@@ -523,7 +541,7 @@ const ACT = {
     render();
   },
   async 'buy-add'() {
-    if (!confirm('用第一張照片把它加入衣櫃？')) return;
+    if (!(await ask('用第一張照片把它加入衣櫃？', { ok: '加入' }))) return;
     await busy('加入衣櫃…', () => addPhotos([ui.b.photos[0]]));
     render();
   },
@@ -562,7 +580,7 @@ const ACT = {
   },
   async 'del-outfit'(el) {
     const o = db.outfits.find(x => x.id === el.dataset.id);
-    if (!confirm('確定刪除這筆穿搭紀錄？')) return;
+    if (!(await ask('確定刪除這筆穿搭紀錄？', { ok: '刪除', danger: true }))) return;
     db.outfits = db.outfits.filter(x => x !== o);
     await busy('刪除中…', () => save(`刪除穿搭紀錄 ${o.date}`));
     openDay(o.date);
@@ -580,8 +598,8 @@ const ACT = {
   },
   async 'style-save'() {
     const s = ui.s;
-    const name = prompt('幫這個風格取個名字', s.latest.name);
-    if (name === null) return;
+    if (!(await ask('幫這個風格取個名字', { ok: '存起來', value: s.latest.name }))) return;
+    const name = $('#ask [name=v]').value;
     await busy('儲存風格…', async () => {
       const refs = [];
       for (const p of s.newRefs) refs.push(await upload(p));
@@ -619,7 +637,7 @@ const ACT = {
   },
   async 'style-del'(el) {
     const st = byStyle(el.dataset.id);
-    if (!confirm(`確定刪除風格「${st.name}」？`)) return;
+    if (!(await ask(`確定刪除風格「${st.name}」？`, { ok: '刪除', danger: true }))) return;
     db.styles = db.styles.filter(s => s !== st);
     if (st.primary && db.styles[0]) db.styles[0].primary = true;
     if (ui.o.styleId === st.id) ui.o.styleId = db.styles[0]?.id || '';
@@ -743,10 +761,19 @@ document.addEventListener('input', e => {
   ui[o][k] = e.target.value;
 });
 document.addEventListener('submit', e => {
+  if (e.target.method === 'dialog') return; // 確認框自己關
   e.preventDefault();
   FORM[e.target.dataset.form]?.(e.target);
 });
 $('#toast').addEventListener('click', e => (e.currentTarget.hidden = true));
+// iPhone 左滑返回：關掉彈出頁。左滑沒辦法中途攔住，風格還沒存就先補回紀錄再問
+addEventListener('popstate', async () => {
+  if ($('#sheet').hidden) return;
+  if (!ui.s?.chat.turns.length) return hideSheet();
+  history.pushState({ sheet: 1 }, '');
+  if (await ask('風格還沒存起來，確定離開？', { ok: '離開' })) closeSheet();
+});
+if (history.state?.sheet) history.replaceState(null, ''); // 重新載入時彈出頁已經關了
 
 $('#tabs').innerHTML = TABS.map(([t, i, label]) => `<button data-tab="${t}">${ic(i)}${label}</button>`).join('');
 $('#gear').innerHTML = ic('sliders');

@@ -20,8 +20,8 @@
 :root {
   --sky:linear-gradient(180deg, #f3f7fd 0%, #e4e9fb 40%, #e9e1f7 72%, #f8dcea 100%);
   --blue:linear-gradient(120deg, #c4e7fe 0%, #d0eeff 50%, #d6e2fb 100%);
-  --ink:#3f4a7d; --muted:#66729f; --card:#f7fbff; --soft:#fff; --tone:#dbe9fc; --hl:#eef3b0;
-  --accent:#f0f3c2; --accent-soft:#f9fbe6; --danger:#c4506b;
+  --ink:#3f4a7d; --muted:#66729f; --card:#f7fbff; --soft:#fff; --tone:#dbe9fc; --hl:#f6ea98;
+  --accent:#f7efb2; --accent-soft:#fcf8e0; --danger:#c4506b;
   /* 描邊三層深淺：外框最深、一般元件中等、格子和照片最淡 */
   --line:#7f90cf; --line-m:rgba(127,144,207,.55); --line-l:rgba(127,144,207,.3);
   --drop:0 3px 0 rgba(127,144,207,.42); --drop-s:0 2px 0 rgba(127,144,207,.24);
@@ -31,7 +31,7 @@
 * { box-sizing:border-box; }
 [hidden] { display:none !important; }
 html { -webkit-text-size-adjust:100%; background:#f3f7fd; }
-body { margin:0; min-height:100vh; color:var(--ink); font:14px/1.6 "Huninn", ui-rounded, -apple-system, "PingFang TC", "Microsoft JhengHei", sans-serif; padding-bottom:var(--navspace); -webkit-tap-highlight-color:transparent; }
+body { margin:0; min-height:100vh; color:var(--ink); font:14px/1.6 "Huninn", ui-rounded, -apple-system, "PingFang TC", "Microsoft JhengHei", sans-serif; padding:calc(72px + env(safe-area-inset-top)) 0 var(--navspace); -webkit-tap-highlight-color:transparent; }
 .ic { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; flex:none; }
 .ic .dot { fill:currentColor; stroke:none; }
 /* 粉圓只有一種粗細，粗體改用螢光筆底線強調 */
@@ -52,11 +52,11 @@ b { font-weight:400; text-decoration:underline 6px var(--hl); text-underline-off
 @media (prefers-reduced-motion: reduce) { #sky * { animation:none !important; } #sky i { display:none; } #sheet { animation:none; } }
 
 /* 標頭：不加框，大標前面一顆藍色小星芒，設定鈕是藍色小方塊 */
-header { position:sticky; top:0; z-index:5; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:calc(14px + env(safe-area-inset-top)) 18px 14px; background:linear-gradient(rgba(243,247,253,.95) 72%, rgba(243,247,253,0)); }
+header { position:fixed; top:0; left:0; right:0; height:calc(72px + env(safe-area-inset-top)); z-index:5; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:calc(14px + env(safe-area-inset-top)) 18px 14px; background:linear-gradient(rgba(243,247,253,.95) 72%, rgba(243,247,253,0)); }
 h1 { margin:0; font-size:20px; font-weight:400; letter-spacing:.06em; text-decoration:underline 8px var(--hl); text-underline-offset:-4px; text-decoration-skip-ink:none; }
 h1::before { content:""; display:inline-block; width:20px; height:20px; margin-right:6px; vertical-align:-3px; background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11 3C11.8 8.4 14.6 11.2 20 12 14.6 12.8 11.8 15.6 11 21 10.2 15.6 7.4 12.8 2 12 7.4 11.2 10.2 8.4 11 3Z' fill='%23c4e7fe' stroke='%237f90cf' stroke-width='1.6' stroke-linejoin='round'/%3E%3Ccircle cx='20.5' cy='4.5' r='1.6' fill='%237f90cf' fill-opacity='.55'/%3E%3C/svg%3E") center / contain no-repeat; }
-/* 往下拉時標題列會跟著往下，用一塊同色的底往上補滿，不會露出一截天空 */
-header::before, .sheet-bar::before { content:""; position:absolute; left:0; right:0; bottom:100%; height:100vh; background:rgba(243,247,253,.95); }
+/* 彈出頁往下拉時返回列會跟著往下，用一塊同色的底往上補滿，不會露出一截天空 */
+.sheet-bar::before { content:""; position:absolute; left:0; right:0; bottom:100%; height:100vh; background:rgba(243,247,253,.95); }
 .icon-btn { flex:none; width:44px; height:44px; border-radius:var(--rb); border:1.5px solid var(--line-m); background:var(--card); color:var(--ink); display:grid; place-items:center; padding:0; box-shadow:var(--drop-s); cursor:pointer; transition:transform .15s; }
 header .icon-btn, .sheet-bar .icon-btn { border:2px solid var(--line); background:var(--blue); box-shadow:var(--drop); }
 main { max-width:680px; margin:0 auto; }
@@ -81,7 +81,7 @@ a { color:var(--ink); }
 /* 輸入框維持 16px：iPhone 小於 16px 會在點進去時自動放大畫面 */
 input:not([type=checkbox]), textarea, select { width:100%; font:inherit; font-size:16px; padding:11px 14px; border:1.5px solid var(--line-m); border-radius:var(--rb); background:var(--soft); color:var(--ink); outline:none; -webkit-appearance:none; appearance:none; }
 select { padding-right:40px; background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m7 10 5 5 5-5' fill='none' stroke='%237f90cf' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") right 12px center / 20px no-repeat, var(--soft); }
-input:focus, textarea:focus, select:focus { border-color:var(--line); background-color:var(--accent-soft); }
+input:focus, textarea:focus, select:focus { border-color:var(--line); box-shadow:0 0 0 1px var(--line), 0 0 10px 1px rgba(127,144,207,.45); }
 textarea { min-height:90px; resize:vertical; }
 label { display:block; font-size:14px; color:var(--muted); }
 label > input, label > select, label > textarea { margin-top:6px; }
@@ -181,8 +181,9 @@ body:has(:is(textarea, input:not([type=checkbox])):focus) > nav#tabs { display:n
 body:has(:is(textarea, input:not([type=checkbox])):focus) main .dock { bottom:calc(10px + env(safe-area-inset-bottom)); }
 
 /* 彈出頁：蓋住主畫面，背景的天空和星星照樣看得到 */
-#sheet { position:fixed; inset:0; z-index:10; overflow-y:auto; -webkit-overflow-scrolling:touch; animation:rise .3s cubic-bezier(.2,.9,.3,1.1); }
+#sheet { position:fixed; inset:0; z-index:10; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; animation:rise .3s cubic-bezier(.2,.9,.3,1.1); }
 body:has(> #sheet:not([hidden])) > :is(header, main, nav) { visibility:hidden; }
+html:has(> body > #sheet:not([hidden])) { overflow:hidden; }
 @keyframes rise { from { transform:translateY(24px); opacity:0; } to { transform:none; opacity:1; } }
 .sheet-bar { position:sticky; top:0; z-index:4; display:flex; align-items:center; gap:12px; padding:calc(14px + env(safe-area-inset-top)) 18px 14px; background:linear-gradient(rgba(243,247,253,.95) 72%, rgba(243,247,253,0)); }
 .sheet-bar h2 { flex:1; min-width:0; margin:0; font-size:20px; font-weight:400; letter-spacing:.06em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-decoration:underline 8px var(--hl); text-underline-offset:-4px; text-decoration-skip-ink:none; }
@@ -191,9 +192,16 @@ body:has(> #sheet:not([hidden])) > :is(header, main, nav) { visibility:hidden; }
 
 #busy { position:fixed; inset:0; z-index:20; background:rgba(63,74,125,.18); -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px); display:grid; place-items:center; }
 #busy div { background:var(--card); border:2px solid var(--line); border-radius:var(--r); padding:16px 20px; display:flex; align-items:center; gap:12px; box-shadow:var(--drop); max-width:80vw; }
-#busy i { flex:none; width:24px; height:24px; border-radius:50%; background:conic-gradient(#ffd3e2, #d0eeff, #f0f3c2, #d6f2ef, #e6dcff, #ffd3e2); -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px)); mask:radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px)); animation:spin .9s linear infinite; }
+#busy i { flex:none; width:24px; height:24px; border-radius:50%; background:conic-gradient(#ffd3e2, #d0eeff, #f7efb2, #d6f2ef, #e6dcff, #ffd3e2); -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px)); mask:radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px)); animation:spin .9s linear infinite; }
 @keyframes spin { to { transform:rotate(360deg); } }
 #toast { position:fixed; left:16px; right:16px; bottom:calc(var(--navspace) + 8px); z-index:30; max-width:640px; margin:0 auto; background:var(--ink); color:#fff; padding:12px 16px; border-radius:var(--rb); box-shadow:var(--drop); }
+/* App 自己的確認框：沿用復古小視窗（.panel）的樣子 */
+#ask { width:min(340px, calc(100% - 48px)); color:var(--ink); animation:rise .2s ease-out; }
+#ask::backdrop { background:rgba(63,74,125,.18); -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px); }
+#ask p { margin:0 0 4px; font-size:16px; }
+#ask input { margin-top:8px; }
+#ask .row { flex-direction:row-reverse; margin-top:16px; }
+#ask .row .btn { flex:1; }
 #toast.err { background:var(--danger); }
 </style>
 <script type="module" src="app.js"></script>
@@ -232,5 +240,6 @@ body:has(> #sheet:not([hidden])) > :is(header, main, nav) { visibility:hidden; }
 <div id="sheet" hidden></div>
 <div id="busy" hidden><div><i></i><span></span></div></div>
 <div id="toast" hidden></div>
+<dialog id="ask" class="panel" autofocus><h3>確認一下</h3><form method="dialog"><p></p><input name="v" autocomplete="off"><div class="row"><button name="ok" value="ok"></button><button class="btn" value="">取消</button></div></form></dialog>
 </body>
 </html>
