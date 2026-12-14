@@ -80,7 +80,7 @@ export function githubStore(token, repo) {
   async function check(res, what) {
     if (res.ok) return;
     const why =
-      res.status === 401 ? 'GitHub token 無效或已過期，請到「風格」分頁的連線設定換一把'
+      res.status === 401 ? 'GitHub token 無效或已過期，請到右上角的設定換一把'
       : res.status === 403 ? 'GitHub 拒絕存取（token 需要 Contents 的 Read and write 權限）'
       : res.status === 404 ? `找不到 ${repo}（repo 名稱不對，或 token 沒勾這個 repo）`
       : `GitHub 錯誤 ${res.status}`;

@@ -16,7 +16,24 @@ const ui = {
   edit: null, // 編輯中的穿搭紀錄
   s: null, // 討論中的風格
 };
-const TITLES = { wardrobe: '衣櫃', outfit: '幫我搭', buy: '該不該買', log: '穿搭紀錄', style: '風格與設定' };
+const TITLES = { wardrobe: '衣櫃', outfit: '幫我搭', buy: '該不該買', log: '穿搭紀錄', style: '風格' };
+
+// 線條圖示（24×24，顏色跟著文字）
+const ICONS = {
+  hanger: '<path d="M9.8 6.3a2.2 2.2 0 1 1 2.2 2.2v1.6"/><path d="M12 10.1 3.4 16.4c-.8.6-.4 1.8.6 1.8h16c1 0 1.4-1.2.6-1.8L12 10.1z"/>',
+  wand: '<path d="M15.2 3.4l1.41 3.46 3.73.27-2.86 2.41.89 3.63-3.17-1.97-3.17 1.97.89-3.63-2.86-2.41 3.73-.27z"/><path d="M12.2 11.8 4.2 19.8"/><path d="M5.6 5v3M4.1 6.5h3"/><circle class="dot" cx="19.6" cy="17.6" r="1.1"/>',
+  bag: '<path d="M5.6 8.5h12.8l-.9 10.4a2 2 0 0 1-2 1.8H8.5a2 2 0 0 1-2-1.8l-.9-10.4z"/><path d="M9 11V7.5a3 3 0 0 1 6 0V11"/>',
+  calendar: '<rect x="3.8" y="5.2" width="16.4" height="15" rx="4"/><path d="M3.8 9.8h16.4M8.3 3.3v3.6M15.7 3.3v3.6"/><path d="M12 17.6s-2.7-1.5-2.7-3.2a1.35 1.35 0 0 1 2.7-.5 1.35 1.35 0 0 1 2.7.5c0 1.7-2.7 3.2-2.7 3.2z"/>',
+  palette: '<path d="M12 3.6c-4.8 0-8.6 3.7-8.6 8.4s3.8 8.4 8.6 8.4c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2a1.7 1.7 0 0 1 1.2-2.9h2.1c2.4 0 4-1.8 4-4.1 0-3.8-3.8-6.9-8.6-6.9z"/><circle class="dot" cx="7.6" cy="11.6" r="1.2"/><circle class="dot" cx="9.7" cy="7.7" r="1.2"/><circle class="dot" cx="14.2" cy="7.5" r="1.2"/><circle class="dot" cx="16.9" cy="10.7" r="1.2"/>',
+  sliders: '<path d="M4 7.5h8.3M16.7 7.5H20M4 16.5h3.3M11.7 16.5H20"/><circle cx="14.5" cy="7.5" r="2.2"/><circle cx="9.5" cy="16.5" r="2.2"/>',
+  camera: '<path d="M4 9.2A2.2 2.2 0 0 1 6.2 7h1.6l1.4-2h5.6l1.4 2h1.6A2.2 2.2 0 0 1 20 9.2v8.6a2.2 2.2 0 0 1-2.2 2.2H6.2A2.2 2.2 0 0 1 4 17.8z"/><circle cx="12" cy="13.3" r="3.3"/>',
+  image: '<rect x="3.5" y="4.5" width="17" height="15" rx="3.5"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 4.5-4.5 3.5 3.5 2.5-2.5 5.5 5"/>',
+  left: '<path d="M14.5 6 8.5 12l6 6"/>',
+  right: '<path d="m9.5 6 6 6-6 6"/>',
+  refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.8 4.5v4.2h-4.2"/>',
+};
+const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
+const TABS = [['wardrobe', 'hanger', '衣櫃'], ['outfit', 'wand', '幫我搭'], ['buy', 'bag', '該買嗎'], ['log', 'calendar', '紀錄'], ['style', 'palette', '風格']];
 const byId = id => db.items.find(i => i.id === id);
 const byStyle = id => db.styles.find(s => s.id === id);
 
@@ -135,7 +152,7 @@ function toast(msg, err = false) {
   clearTimeout(toast.t);
   toast.t = setTimeout(() => (t.hidden = true), err ? 8000 : 3500);
 }
-// 錯誤紀錄：手機上看不到 console，留最近 30 筆在「風格」分頁最下面
+// 錯誤紀錄：手機上看不到 console，留最近 30 筆在右上角的設定裡
 const logs = JSON.parse(localStorage.getItem('log') || '[]');
 function addLog(what, msg) {
   logs.unshift({ t: new Date().toLocaleString('zh-TW', { hour12: false }), what, msg });
@@ -157,9 +174,10 @@ async function busy(label, fn) {
     $('#busy').hidden = true;
   }
 }
-function sheet(html, barRight = '') {
+// title 要先 esc 過
+function sheet(title, html, barRight = '') {
   const s = $('#sheet');
-  s.innerHTML = `<div class="sheet-bar"><button data-act="close">✕ 關閉</button>${barRight}</div><div class="sheet-body">${html}</div>`;
+  s.innerHTML = `<div class="sheet-bar"><button class="icon-btn" data-act="close" aria-label="返回">${ic('left')}</button><h2>${title}</h2>${barRight}</div><div class="sheet-body">${html}</div>`;
   s.hidden = false;
   hydrate(s);
 }
@@ -217,7 +235,7 @@ const VIEWS = {
   wardrobe() {
     const { count } = L.stats(db.outfits);
     return `<div class="pad">
-    <label class="btn primary block">＋ 拍照／選照片新增（可一次多張）<input type="file" accept="image/*" multiple hidden data-change="add-items"></label>
+    <label class="btn primary block">${ic('camera')}拍照／選照片新增（可多張）<input type="file" accept="image/*" multiple hidden data-change="add-items"></label>
     ${db.items.length ? '' : `<p class="hint">衣櫃還是空的。建議先到「風格」建立你的風格，再把衣服一件件拍進來（一張照片一件、背景單純，AI 比較好辨識）。</p>`}
     <div class="picker">${chips(['全部', ...L.CATS], '全部', 'pickfilter')}
     <div class="grid">${[...db.items].reverse().map(i => `<button class="card" data-cat="${esc(i.category)}" data-act="item" data-id="${i.id}">${img(i.photo)}<span>${esc(i.name)}</span><small>${count[i.id] ? `穿過 ${count[i.id]} 次` : '還沒穿過'}</small></button>`).join('')}</div></div></div>`;
@@ -240,7 +258,7 @@ const VIEWS = {
     const b = ui.b;
     if (b.chat) return chatView(b.chat, 'buy');
     return `<div class="pad stack">
-    <label class="btn primary block">📷 拍下想買的單品（可多張不同角度）<input type="file" accept="image/*" multiple hidden data-change="buy-photos"></label>
+    <label class="btn primary block">${ic('camera')}拍下想買的單品（可多張）<input type="file" accept="image/*" multiple hidden data-change="buy-photos"></label>
     ${b.photos.length ? `<div class="strip">${b.photos.map((p, k) => `<div class="thumb"><img src="${p.url}" alt=""><button class="x" data-act="buy-rm" data-k="${k}">✕</button></div>`).join('')}</div>` : ''}
     <textarea data-bind="b.note" placeholder="補充：價格、品牌、尺寸、材質、打算什麼場合穿…">${esc(b.note)}</textarea>
     <button class="btn primary block" data-act="buy-go"${b.photos.length ? '' : ' disabled'}>幫我判斷</button></div>`;
@@ -256,10 +274,10 @@ const VIEWS = {
       const cover = list.map(o => o.photo || byId(o.itemIds[0])?.photo).find(Boolean);
       cells.push(`<button class="day${key === today ? ' today' : ''}" data-act="day" data-d="${key}">${cover ? img(cover) : ''}<span>${d}</span></button>`);
     }
-    return `<div class="pad">
-    <div class="month"><button class="btn" data-act="month" data-v="-1">‹</button><b>${y} 年 ${mo + 1} 月</b><button class="btn" data-act="month" data-v="1">›</button></div>
-    <div class="cal">${[...'日一二三四五六'].map(w => `<div class="wd">${w}</div>`).join('')}${cells.join('')}</div>
-    <button class="btn primary block" data-act="day" data-d="${today}">記錄今天的穿搭</button></div>`;
+    return `<div class="pad"><div class="panel">
+    <div class="month"><button class="icon-btn" data-act="month" data-v="-1" aria-label="上個月">${ic('left')}</button><b>${y} 年 ${mo + 1} 月</b><button class="icon-btn" data-act="month" data-v="1" aria-label="下個月">${ic('right')}</button></div>
+    <div class="cal">${[...'日一二三四五六'].map(w => `<div class="wd">${w}</div>`).join('')}${cells.join('')}</div></div>
+    <button class="btn primary block gap" data-act="day" data-d="${today}">${ic('camera')}記錄今天的穿搭</button></div>`;
   },
 
   style() {
@@ -270,15 +288,22 @@ const VIEWS = {
       <details><summary>看風格錨定</summary><p class="pre">${esc(s.anchor)}</p></details>
       <div class="row"><button class="btn" data-act="style-edit" data-id="${s.id}">調整這個風格</button><button class="btn danger" data-act="style-del" data-id="${s.id}">刪除</button></div>
     </div>`).join('') || '<p class="hint">還沒有風格。按下面開始：貼上你整理好的文字、加幾張參考圖，AI 會跟你來回確認，直到抓準你的風格。</p>'}
-    <button class="btn primary block" data-act="style-new">＋ 新增風格</button>
-    <details class="settings"><summary>連線設定</summary>${setupForm()}${HELP}</details>
-    <details><summary>錯誤紀錄（${logs.length}）</summary>${
-      logs.length
-        ? `<div class="pre log">${logs.map(l => esc(`${l.t}｜${l.what}\n${l.msg}`)).join('\n\n')}</div><button class="btn small gap" data-act="clear-log">清除紀錄</button>`
-        : '<p class="hint">目前沒有錯誤。</p>'
-    }</details></div>`;
+    <button class="btn primary block" data-act="style-new">＋ 新增風格</button></div>`;
   },
 };
+
+// 設定：版本與更新、連線、錯誤紀錄。版本 = GitHub Pages 這次上線的時間（每個檔案的 Last-Modified 都一樣）
+function openSettings() {
+  const ver = new Date(document.lastModified).toLocaleString('zh-TW', { hour12: false });
+  sheet('設定', `<div class="panel"><h3>版本與更新</h3><p class="hint">目前版本：${ver} 上線</p>
+    <button class="btn primary block" data-act="check-update">${ic('refresh')}檢查更新</button></div>
+  <div class="panel"><h3>連線設定</h3>${setupForm()}${HELP}</div>
+  <div class="panel"><h3>錯誤紀錄（${logs.length}）</h3>${
+    logs.length
+      ? `<div class="pre log">${logs.map(l => esc(`${l.t}｜${l.what}\n${l.msg}`)).join('\n\n')}</div><button class="btn small gap" data-act="clear-log">清除紀錄</button>`
+      : '<p class="hint">目前沒有錯誤。</p>'
+  }</div>`);
+}
 
 function chatView(chat, kind) {
   const bubbles = chat.turns.map(t => (t.me ? meBubble(t) : aiBubble(t, kind))).join('');
@@ -303,12 +328,14 @@ function aiBubble(t, kind) {
 
 function render() {
   $('#title').textContent = store ? TITLES[ui.tab] : '穿搭小幫手';
-  $('#tabs').hidden = !store;
+  $('#tabs').hidden = $('#gear').hidden = !store;
+  $('#tabs').style.setProperty('--i', TABS.findIndex(t => t[0] === ui.tab));
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
   const v = $('#view');
   v.innerHTML = store
     ? VIEWS[ui.tab]()
-    : `<div class="pad"><p>第一次使用：貼上兩把鑰匙就能開始（只存在這台裝置）。</p>${setupForm()}${HELP}</div>`;
+    : `<div class="pad"><div class="welcome"><div class="blob">${ic('hanger')}</div><h2>嗨，一起來整理衣櫃吧</h2><p class="hint">第一次使用：貼上兩把鑰匙就能開始（只存在這台裝置）。</p></div>
+    <div class="panel"><h3>連線設定</h3>${setupForm()}${HELP}</div></div>`;
   hydrate(v);
 }
 
@@ -320,7 +347,7 @@ function openItem(id) {
   const st = L.stats(db.outfits);
   const dates = [...(st.dates[id] || [])].sort().reverse();
   const pairs = Object.entries(st.pairs[id] || {}).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([p, n]) => [byId(p), n]).filter(([p]) => p);
-  sheet(`${img(it.photo, 'hero')}
+  sheet(esc(it.name), `${img(it.photo, 'hero')}
   <form data-form="item" data-id="${id}" class="stack">
     <label>名稱<input name="name" value="${esc(it.name)}"></label>
     <label>類別<select name="category">${L.CATS.map(c => `<option${c === it.category ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
@@ -339,16 +366,14 @@ function openItem(id) {
 
 function openDay(date) {
   const list = db.outfits.filter(o => o.date === date);
-  sheet(`<h2>${date}</h2>
-  ${list.map(o => `<div class="entry">${o.photo ? img(o.photo, 'hero') : ''}${thumbs(o.itemIds)}${o.note ? `<p>${esc(o.note)}</p>` : ''}
+  sheet(date, `${list.map(o => `<div class="entry">${o.photo ? img(o.photo, 'hero') : ''}${thumbs(o.itemIds)}${o.note ? `<p>${esc(o.note)}</p>` : ''}
     <div class="row"><button class="btn" data-act="edit-outfit" data-id="${o.id}">編輯${o.photo ? '' : '／補照片'}</button><button class="btn danger" data-act="del-outfit" data-id="${o.id}">刪除</button></div></div>`).join('') || '<p class="hint">這天還沒有紀錄。</p>'}
   <button class="btn primary block" data-act="new-outfit" data-d="${date}">＋ 新增這天的穿搭</button>`);
 }
 
 function openEditor() {
   const e = ui.edit;
-  sheet(`<h2>${e.date} 的穿搭</h2>
-  <label class="btn block">📷 ${e.photo || e.newPhoto ? '換一張' : '拍／選'}穿搭照（可以不拍）<input type="file" accept="image/*" hidden data-change="ootd-photo"></label>
+  sheet(`${e.date} 的穿搭`, `<label class="btn block">${ic('camera')}${e.photo || e.newPhoto ? '換一張' : '拍／選'}穿搭照（可以不拍）<input type="file" accept="image/*" hidden data-change="ootd-photo"></label>
   ${e.newPhoto ? `<img class="hero" src="${e.newPhoto.url}" alt="">` : e.photo ? img(e.photo, 'hero') : ''}
   <h3>穿了哪些單品</h3>${picker(e.sel, 'pick-edit')}
   <h3>備註</h3><textarea data-bind="edit.note" placeholder="場合、心得…">${esc(e.note)}</textarea>
@@ -360,13 +385,12 @@ function openStyleChat() {
   const bubbles = s.chat.turns
     .map(t => (t.me ? meBubble(t) : `<div class="bubble ai"><p>${esc(t.text)}</p><details><summary>目前的風格錨定草稿</summary><p class="pre">${esc(t.anchor)}</p></details></div>`))
     .join('');
-  sheet(`<h2>${base ? `調整「${esc(base.name)}」` : '建立新風格'}</h2>
-  <div class="chat">${bubbles || `<p class="hint">${base ? '說說想怎麼調整，或加新的參考圖。' : '把你整理好的風格描述貼上來，再加幾張參考圖（喜歡的穿搭照）。'}</p>`}</div>
+  sheet(base ? `調整「${esc(base.name)}」` : '建立新風格', `<div class="chat">${bubbles || `<p class="hint">${base ? '說說想怎麼調整，或加新的參考圖。' : '把你整理好的風格描述貼上來，再加幾張參考圖（喜歡的穿搭照）。'}</p>`}</div>
   ${s.latest ? '<p class="hint gap">滿意了就按右上角「✓ 存起來」，還想調整就繼續說。</p>' : ''}
   <div class="dock">
     ${s.pending.length ? `<div class="strip">${s.pending.map((p, k) => `<div class="thumb"><img src="${p.url}" alt=""><button class="x" data-act="style-rm" data-k="${k}">✕</button></div>`).join('')}</div>` : ''}
     <form data-form="style-send" class="dock-row">
-      <label class="btn">＋圖<input type="file" accept="image/*" multiple hidden data-change="style-imgs"></label>
+      <label class="btn" aria-label="加圖片">${ic('image')}<input type="file" accept="image/*" multiple hidden data-change="style-imgs"></label>
       <textarea data-bind="s.draft" rows="1" placeholder="輸入文字…">${esc(s.draft)}</textarea>
       <button class="btn primary">送出</button>
     </form>
@@ -571,10 +595,22 @@ const ACT = {
     });
     render();
   },
+  settings: openSettings,
   'clear-log'() {
     logs.length = 0;
     localStorage.removeItem('log');
-    render();
+    openSettings();
+  },
+  // 把每個檔案都強制重抓一次（瀏覽器快取跟著換成新版），首頁比現在這版新就重新載入
+  async 'check-update'() {
+    const newer = await busy('檢查更新…', async () => {
+      const [page] = await Promise.all(['./', 'app.js', 'lib.js', 'manifest.webmanifest', 'icon.png'].map(f => fetch(f, { cache: 'reload' })));
+      return new Date(page.headers.get('last-modified')) > new Date(document.lastModified);
+    });
+    if (newer) {
+      toast('有新版，重新載入中…');
+      setTimeout(() => location.reload(), 600);
+    } else if (newer === false) toast('已經是最新版');
   },
   async 'style-primary'(el) {
     db.styles.forEach(s => (s.primary = s.id === el.dataset.id));
@@ -620,11 +656,13 @@ const FORM = {
     const f = Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, v.trim()]));
     cfg = { ...cfg, ...f };
     localStorage.setItem('cfg', JSON.stringify(cfg));
-    await busy('連線中…', async () => {
+    const ok = await busy('連線中…', async () => {
       await L.checkGemini(cfg.geminiKey, cfg.model);
       await connect();
       toast('連線成功');
+      return true;
     });
+    if (ok) closeSheet();
     render();
   },
   async item(form) {
@@ -709,6 +747,15 @@ document.addEventListener('submit', e => {
   FORM[e.target.dataset.form]?.(e.target);
 });
 $('#toast').addEventListener('click', e => (e.currentTarget.hidden = true));
+
+$('#tabs').innerHTML = TABS.map(([t, i, label]) => `<button data-tab="${t}">${ic(i)}${label}</button>`).join('');
+$('#gear').innerHTML = ic('sliders');
+// 背景慢慢飄落的星星：白、檸檬黃、粉、藍綠、淡藍
+const STAR_COLORS = ['#fff', '#ffe86b', '#ffaecb', '#86dcd8', '#aab8f4'];
+$('#sky').insertAdjacentHTML('beforeend', Array.from({ length: 18 }, (_, k) => {
+  const d = 18 + Math.random() * 12, dot = k % 4 === 3;
+  return `<i${dot ? ' class="o"' : ''} style="--x:${Math.random() * 100}%;--s:${dot ? 6 : 11 + Math.random() * 8}px;--c:${STAR_COLORS[k % 5]};--d:${d}s;--w:${-Math.random() * d}s;--sway:${-20 - Math.random() * 60}px"></i>`;
+}).join(''));
 
 if (cfg.ghToken && cfg.geminiKey) await busy('讀取衣櫃…', connect);
 render();
