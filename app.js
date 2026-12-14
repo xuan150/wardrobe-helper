@@ -101,7 +101,14 @@ async function connect() {
 
 // ---------- AI ----------
 
-const ai = (system, contents, schema) => L.askGemini({ key: cfg.geminiKey, model: cfg.model, system, contents, schema });
+const ai = (system, contents, schema) =>
+  L.askGemini({
+    key: cfg.geminiKey, model: cfg.model, system, contents, schema,
+    log(e) {
+      addLog(`AI ${e.model}`, `${e.status} ${e.msg}（${e.images} 張圖，${e.kb} KB）`);
+      if (e.status !== 200) busyLabel('AI 忙線中，自動重試／換備用模型…');
+    },
+  });
 async function chatSend(chat, system, schema, parts) {
   chat.contents.push({ role: 'user', parts });
   try {
@@ -128,6 +135,14 @@ function toast(msg, err = false) {
   clearTimeout(toast.t);
   toast.t = setTimeout(() => (t.hidden = true), err ? 8000 : 3500);
 }
+// 錯誤紀錄：手機上看不到 console，留最近 30 筆在「風格」分頁最下面
+const logs = JSON.parse(localStorage.getItem('log') || '[]');
+function addLog(what, msg) {
+  logs.unshift({ t: new Date().toLocaleString('zh-TW', { hour12: false }), what, msg });
+  logs.length = Math.min(logs.length, 30);
+  localStorage.setItem('log', JSON.stringify(logs));
+}
+
 const busyLabel = s => ($('#busy span').textContent = s);
 async function busy(label, fn) {
   busyLabel(label);
@@ -136,6 +151,7 @@ async function busy(label, fn) {
     return await fn();
   } catch (e) {
     console.error(e);
+    addLog(label, e.message || String(e));
     toast(e.message || String(e), true);
   } finally {
     $('#busy').hidden = true;
@@ -250,7 +266,12 @@ const VIEWS = {
       <div class="row"><button class="btn" data-act="style-edit" data-id="${s.id}">調整這個風格</button><button class="btn danger" data-act="style-del" data-id="${s.id}">刪除</button></div>
     </div>`).join('') || '<p class="hint">還沒有風格。按下面開始：貼上你整理好的文字、加幾張參考圖，AI 會跟你來回確認，直到抓準你的風格。</p>'}
     <button class="btn primary block" data-act="style-new">＋ 新增風格</button>
-    <details class="settings"><summary>連線設定</summary>${setupForm()}${HELP}</details></div>`;
+    <details class="settings"><summary>連線設定</summary>${setupForm()}${HELP}</details>
+    <details><summary>錯誤紀錄（${logs.length}）</summary>${
+      logs.length
+        ? `<div class="pre log">${logs.map(l => esc(`${l.t}｜${l.what}\n${l.msg}`)).join('\n\n')}</div><button class="btn small gap" data-act="clear-log">清除紀錄</button>`
+        : '<p class="hint">目前沒有錯誤。</p>'
+    }</details></div>`;
   },
 };
 
@@ -536,6 +557,11 @@ const ACT = {
       closeSheet();
       toast('風格已存好');
     });
+    render();
+  },
+  'clear-log'() {
+    logs.length = 0;
+    localStorage.removeItem('log');
     render();
   },
   async 'style-primary'(el) {

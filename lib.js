@@ -133,26 +133,63 @@ export async function checkGemini(key, model) {
   throw new Error(res.status === 404 ? `找不到 AI 模型「${model}」` : `Gemini API key 有問題：${j.error?.message || res.status}`);
 }
 
-// contents 是整段對話（role: user / model）；回傳解析好的 JSON 和這輪 AI 的原始 content（接著聊要原樣放回去）
-export async function askGemini({ key, model, system, contents, schema }) {
-  const res = await fetch(`${GEMINI}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: system }] },
-      contents,
-      generationConfig: { responseMimeType: 'application/json', responseJsonSchema: schema },
-    }),
-  }).catch(() => {
-    throw new Error('連不上 AI，請檢查網路');
+// 主要模型忙線或額度用完時依序改用（都在免費清單內、都能看圖）
+export const FALLBACK_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+const BUSY = new Set([500, 502, 503, 504]);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// contents 是整段對話（role: user / model）；回傳解析好的 JSON 和這輪 AI 的 content（接著聊時放回對話）。
+// 依序試：設定的模型 → 備用模型。伺服器忙（5xx）同一模型等一下再試一次；額度用完（429）或找不到模型（404）直接換下一個。
+// log 收到每次失敗（含幾張圖、請求多大），App 拿去寫錯誤紀錄。
+export async function askGemini({ key, model, system, contents, schema, log = () => {}, retryDelay = 2500 }) {
+  const body = JSON.stringify({
+    systemInstruction: { parts: [{ text: system }] },
+    contents,
+    generationConfig: { responseMimeType: 'application/json', responseJsonSchema: schema },
   });
-  const j = await res.json().catch(() => ({}));
-  if (res.status === 429) throw new Error('AI 免費額度暫時用完了（每分鐘或每天有次數上限），等一下再試。');
-  if (!res.ok) throw new Error(`AI 錯誤 ${res.status}：${j.error?.message || ''}`);
+  const info = { images: contents.flatMap(c => c.parts).filter(p => p.inlineData).length, kb: Math.round(body.length / 1024) };
+  let last;
+  for (const m of [model, ...FALLBACK_MODELS.filter(x => x !== model)]) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await fetch(`${GEMINI}/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(key)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      }).catch(() => null);
+      if (!res) throw new Error('連不上 AI，請檢查網路');
+      const j = await res.json().catch(() => ({}));
+      if (res.ok) {
+        if (m !== model) log({ ...info, model: m, status: 200, msg: '主要模型忙線，改由這個備用模型回答' });
+        return parseReply(j);
+      }
+      last = { status: res.status, msg: j.error?.message || '' };
+      log({ ...info, model: m, ...last });
+      if (BUSY.has(res.status) && attempt === 0) {
+        await sleep(retryDelay);
+        continue;
+      }
+      if (BUSY.has(res.status) || res.status === 429 || res.status === 404) break; // 換下一個模型
+      throw new Error(`AI 錯誤 ${res.status}：${last.msg}`);
+    }
+  }
+  throw new Error(
+    last.status === 429
+      ? 'AI 免費額度暫時用完了（每分鐘或每天有次數上限），等一下再試。'
+      : `AI 目前忙線（${last.status}），備用模型也試過了，過幾分鐘再試。`,
+  );
+}
+
+function parseReply(j) {
   const cand = j.candidates?.[0];
-  const text = cand?.content?.parts?.filter(p => !p.thought && p.text).map(p => p.text).join('');
+  // 去掉思考內容和簽章：對話紀錄才能在主要／備用模型之間通用
+  const parts = (cand?.content?.parts || []).filter(p => !p.thought && p.text).map(({ thoughtSignature, ...p }) => p);
+  const text = parts.map(p => p.text).join('');
   if (!text) throw new Error(`AI 沒有回覆（${cand?.finishReason || j.promptFeedback?.blockReason || '原因不明'}）`);
-  return { result: JSON.parse(text), content: { ...cand.content, role: 'model' } };
+  try {
+    return { result: JSON.parse(text), content: { role: 'model', parts } };
+  } catch {
+    throw new Error(`AI 回覆不完整（${cand?.finishReason || '格式錯誤'}），再送一次試試`);
+  }
 }
 
 // ---------- AI 提示詞 ----------

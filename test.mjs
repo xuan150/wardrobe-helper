@@ -43,6 +43,41 @@ for (let i = 0; i < 200; i++) {
   assert(!taken.has(id));
   taken.add(id);
 }
+// askGemini：忙線重試、換備用模型、記下每次失敗（用假的 fetch）
+{
+  const realFetch = globalThis.fetch;
+  const calls = [], logs = [], replies = [];
+  globalThis.fetch = async url => {
+    calls.push(url.match(/models\/([^:]+):/)[1]);
+    const [status, j] = replies.shift();
+    return new Response(JSON.stringify(j), { status });
+  };
+  const ask = (log = () => {}) => L.askGemini({ key: 'k', model: 'main', system: 's', contents, schema: {}, log, retryDelay: 0 });
+  const contents = [{ role: 'user', parts: [{ text: 'hi' }, L.imagePart('AAAA')] }];
+
+  replies.push(
+    [503, { error: { message: 'high demand' } }], // 主要模型
+    [503, { error: { message: 'high demand' } }], // 主要模型重試一次
+    [429, { error: { message: 'quota' } }], // 備用 1 額度用完 → 直接換
+    [200, { candidates: [{ content: { parts: [{ text: '想一下', thought: true }, { text: '{"ok":1}', thoughtSignature: 'sig' }] } }] }],
+  );
+  const r = await ask(e => logs.push(e));
+  assert.deepEqual(calls, ['main', 'main', ...L.FALLBACK_MODELS]);
+  assert.deepEqual(r.result, { ok: 1 });
+  assert.deepEqual(r.content, { role: 'model', parts: [{ text: '{"ok":1}' }] }); // 思考內容和簽章已拿掉
+  assert.deepEqual(logs.map(e => e.status), [503, 503, 429, 200]);
+  assert.equal(logs[0].images, 1);
+
+  calls.length = 0; // 請求本身有錯（400）：不換模型，直接報錯
+  replies.push([400, { error: { message: 'bad field' } }]);
+  await assert.rejects(ask(), /400：bad field/);
+  assert.equal(calls.length, 1);
+
+  replies.push(...Array(6).fill([503, {}])); // 全部忙線 → 友善訊息
+  await assert.rejects(ask(), /忙線/);
+  assert.equal(replies.length, 0);
+  globalThis.fetch = realFetch;
+}
 console.log('lib 檢查通過');
 
 const { GH_TOKEN, GH_REPO } = process.env;
