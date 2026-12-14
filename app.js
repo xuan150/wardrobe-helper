@@ -234,7 +234,7 @@ const setupForm = () => `<form data-form="setup" class="stack">
 const VIEWS = {
   wardrobe() {
     const { count } = L.stats(db.outfits);
-    return `<div class="pad">
+    return `<div class="pad stack">
     <label class="btn primary block">${ic('camera')}拍照／選照片新增（可多張）<input type="file" accept="image/*" multiple hidden data-change="add-items"></label>
     ${db.items.length ? '' : `<p class="hint">衣櫃還是空的。建議先到「風格」建立你的風格，再把衣服一件件拍進來（一張照片一件、背景單純，AI 比較好辨識）。</p>`}
     <div class="picker">${chips(['全部', ...L.CATS], '全部', 'pickfilter')}

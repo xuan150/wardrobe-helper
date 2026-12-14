@@ -55,6 +55,8 @@ b { font-weight:400; text-decoration:underline 6px var(--hl); text-underline-off
 header { position:sticky; top:0; z-index:5; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:calc(14px + env(safe-area-inset-top)) 18px 14px; background:linear-gradient(rgba(243,247,253,.95) 72%, rgba(243,247,253,0)); }
 h1 { margin:0; font-size:20px; font-weight:400; letter-spacing:.06em; text-decoration:underline 8px var(--hl); text-underline-offset:-4px; text-decoration-skip-ink:none; }
 h1::before { content:""; display:inline-block; width:20px; height:20px; margin-right:6px; vertical-align:-3px; background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11 3C11.8 8.4 14.6 11.2 20 12 14.6 12.8 11.8 15.6 11 21 10.2 15.6 7.4 12.8 2 12 7.4 11.2 10.2 8.4 11 3Z' fill='%23c4e7fe' stroke='%237f90cf' stroke-width='1.6' stroke-linejoin='round'/%3E%3Ccircle cx='20.5' cy='4.5' r='1.6' fill='%237f90cf' fill-opacity='.55'/%3E%3C/svg%3E") center / contain no-repeat; }
+/* 往下拉時標題列會跟著往下，用一塊同色的底往上補滿，不會露出一截天空 */
+header::before, .sheet-bar::before { content:""; position:absolute; left:0; right:0; bottom:100%; height:100vh; background:rgba(243,247,253,.95); }
 .icon-btn { flex:none; width:44px; height:44px; border-radius:var(--rb); border:1.5px solid var(--line-m); background:var(--card); color:var(--ink); display:grid; place-items:center; padding:0; box-shadow:var(--drop-s); cursor:pointer; transition:transform .15s; }
 header .icon-btn, .sheet-bar .icon-btn { border:2px solid var(--line); background:var(--blue); box-shadow:var(--drop); }
 main { max-width:680px; margin:0 auto; }
@@ -79,7 +81,7 @@ a { color:var(--ink); }
 /* 輸入框維持 16px：iPhone 小於 16px 會在點進去時自動放大畫面 */
 input:not([type=checkbox]), textarea, select { width:100%; font:inherit; font-size:16px; padding:11px 14px; border:1.5px solid var(--line-m); border-radius:var(--rb); background:var(--soft); color:var(--ink); outline:none; -webkit-appearance:none; appearance:none; }
 select { padding-right:40px; background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m7 10 5 5 5-5' fill='none' stroke='%237f90cf' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") right 12px center / 20px no-repeat, var(--soft); }
-input:focus, textarea:focus, select:focus { border-color:var(--line); box-shadow:0 0 0 4px var(--accent-soft); }
+input:focus, textarea:focus, select:focus { border-color:var(--line); background:var(--accent-soft); }
 textarea { min-height:90px; resize:vertical; }
 label { display:block; font-size:14px; color:var(--muted); }
 label > input, label > select, label > textarea { margin-top:6px; }
@@ -169,11 +171,14 @@ details summary { cursor:pointer; color:var(--muted); margin-top:10px; }
 
 /* 下方選單：浮起的膠囊，目前分頁冒出一顆描邊圓球（圖示置中在球裡） */
 nav#tabs { position:fixed; left:14px; right:14px; bottom:calc(12px + env(safe-area-inset-bottom)); z-index:6; max-width:520px; margin:0 auto; height:64px; display:flex; background:var(--card); border:2px solid var(--line); border-radius:26px; box-shadow:var(--drop); --i:0; }
-nav#tabs::after { content:""; position:absolute; width:50px; height:50px; top:-19px; left:calc(var(--i) * 20% + 10% - 25px); border-radius:50%; background:var(--accent); border:2px solid var(--line); box-shadow:var(--drop); transition:left .5s cubic-bezier(.34,1.56,.64,1); }
+nav#tabs::after { content:""; position:absolute; box-sizing:border-box; width:50px; height:50px; top:-24px; left:calc(var(--i) * 20% + 10% - 25px); border-radius:50%; background:var(--accent); border:2px solid var(--line); box-shadow:var(--drop); transition:left .5s cubic-bezier(.34,1.56,.64,1); }
 nav#tabs button { position:relative; z-index:1; flex:1; border:0; background:none; font:inherit; font-size:12px; line-height:14px; color:var(--muted); display:flex; flex-direction:column; align-items:center; justify-content:flex-end; gap:4px; padding:0 0 10px; }
 nav#tabs button .ic { transition:transform .5s cubic-bezier(.34,1.56,.64,1); }
 nav#tabs button.on { color:var(--ink); }
-nav#tabs button.on .ic { transform:translateY(-14px); }
+nav#tabs button.on .ic { transform:translateY(-19px); }
+/* 打字時鍵盤在下面，收起選單免得蓋住按鈕，聊天輸入區也貼回底部 */
+body:has(:is(textarea, input:not([type=checkbox])):focus) > nav#tabs { display:none; }
+body:has(:is(textarea, input:not([type=checkbox])):focus) main .dock { bottom:calc(10px + env(safe-area-inset-bottom)); }
 
 /* 彈出頁：蓋住主畫面，背景的天空和星星照樣看得到 */
 #sheet { position:fixed; inset:0; z-index:10; overflow-y:auto; -webkit-overflow-scrolling:touch; animation:rise .3s cubic-bezier(.2,.9,.3,1.1); }
