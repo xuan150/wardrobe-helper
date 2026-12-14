@@ -1,0 +1,225 @@
+// 不碰畫面的部分：GitHub 存取、Gemini 呼叫、資料計算、AI 提示詞。test.mjs 直接測這個檔。
+
+export const CATS = ['上衣', '下身', '外套', '連身', '鞋子', '包包', '配件'];
+export const SEASONS = ['春', '夏', '秋', '冬'];
+export const emptyDb = () => ({ items: [], styles: [], outfits: [] });
+
+export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+// 單品用 4 碼短 id，AI 回傳時比較不會抄錯
+export function shortId(taken) {
+  let id = '';
+  while (id.length !== 4 || taken.has(id)) id = Math.random().toString(36).slice(2, 6);
+  return id;
+}
+
+export const ymd = d =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+export function seasonOf(d = new Date()) {
+  const m = d.getMonth() + 1;
+  return m === 12 || m <= 2 ? '冬' : m <= 5 ? '春' : m <= 8 ? '夏' : '秋';
+}
+
+export function utf8ToB64(s) {
+  const bytes = new TextEncoder().encode(s);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+export const b64ToUtf8 = b64 =>
+  new TextDecoder().decode(Uint8Array.from(atob(b64.replace(/\s/g, '')), c => c.charCodeAt(0)));
+
+// ---------- 資料計算 ----------
+
+export const itemLine = it =>
+  `#${it.id}｜${it.category}｜${it.name}｜顏色:${it.color || '?'}｜材質:${it.material || '?'}｜季節:${(it.seasons || []).join('') || '?'}｜${(it.tags || []).join('、')}${it.note ? `｜備註:${it.note}` : ''}`;
+
+export const wardrobeText = items => (items.length ? items.map(itemLine).join('\n') : '（衣櫃是空的）');
+
+// AI 回傳的 id 可能帶 # 或根本不存在，只留衣櫃裡真的有的
+export function validIds(ids, items) {
+  const have = new Set(items.map(i => i.id));
+  return [...new Set((ids || []).map(x => String(x).replace(/^#/, '').trim()))].filter(id => have.has(id));
+}
+
+// 每件穿過幾次、跟誰一起穿過幾次、哪些日子穿過
+export function stats(outfits) {
+  const count = {}, pairs = {}, dates = {};
+  for (const o of outfits) {
+    for (const a of o.itemIds) {
+      count[a] = (count[a] || 0) + 1;
+      (dates[a] ||= []).push(o.date);
+      for (const b of o.itemIds) if (b !== a) (pairs[a] ||= {})[b] = (pairs[a][b] || 0) + 1;
+    }
+  }
+  return { count, pairs, dates };
+}
+
+export function recentText(outfits, items, today, days = 14) {
+  const from = ymd(new Date(today.getTime() - days * 864e5));
+  const name = id => items.find(i => i.id === id)?.name;
+  const lines = outfits
+    .filter(o => o.date >= from)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map(o => `${o.date}：${o.itemIds.map(name).filter(Boolean).join('、')}`);
+  return lines.length ? lines.join('\n') : '（最近沒有紀錄）';
+}
+
+// ---------- GitHub：私人 repo 當資料庫 ----------
+
+export class ConflictError extends Error {}
+
+export function githubStore(token, repo) {
+  const api = `https://api.github.com/repos/${repo}`;
+  const headers = (accept = 'application/vnd.github+json') => ({ Authorization: `Bearer ${token}`, Accept: accept });
+  const go = (url, opts) =>
+    fetch(url, opts).catch(() => {
+      throw new Error('連不上 GitHub，請檢查網路');
+    });
+  async function check(res, what) {
+    if (res.ok) return;
+    const why =
+      res.status === 401 ? 'GitHub token 無效或已過期，請到「風格」分頁的連線設定換一把'
+      : res.status === 403 ? 'GitHub 拒絕存取（token 需要 Contents 的 Read and write 權限）'
+      : res.status === 404 ? `找不到 ${repo}（repo 名稱不對，或 token 沒勾這個 repo）`
+      : `GitHub 錯誤 ${res.status}`;
+    throw new Error(`${why}［${what}］`);
+  }
+  return {
+    async ping() {
+      await check(await go(api, { headers: headers() }), 'repo');
+    },
+    // ponytail: contents API 只回傳 1MB 以內的檔案；data.json 幾年內都遠低於此，真的超過再改用 git blob API
+    async readJson(path) {
+      // 加時間參數避開瀏覽器快取（GitHub 回應會被快取 60 秒，讀到舊的 sha 會造成存檔衝突）
+      const res = await go(`${api}/contents/${path}?t=${Date.now()}`, { headers: headers() });
+      if (res.status === 404) return null;
+      await check(res, path);
+      const j = await res.json();
+      return { data: JSON.parse(b64ToUtf8(j.content)), sha: j.sha };
+    },
+    async writeJson(path, data, sha, message) {
+      const body = { message, content: utf8ToB64(JSON.stringify(data, null, 1)), ...(sha && { sha }) };
+      const res = await go(`${api}/contents/${path}`, { method: 'PUT', headers: headers(), body: JSON.stringify(body) });
+      if (res.status === 409 || res.status === 422) throw new ConflictError('資料在別台裝置被改過了，請重新整理頁面再操作一次。');
+      await check(res, path);
+      return (await res.json()).content.sha;
+    },
+    async writeFile(path, b64, message) {
+      const res = await go(`${api}/contents/${path}`, { method: 'PUT', headers: headers(), body: JSON.stringify({ message, content: b64 }) });
+      await check(res, path);
+    },
+    async readBlob(path) {
+      const res = await go(`${api}/contents/${path}`, { headers: headers('application/vnd.github.raw+json') });
+      await check(res, path);
+      return new Blob([await res.arrayBuffer()], { type: 'image/jpeg' });
+    },
+  };
+}
+
+// ---------- Gemini ----------
+
+const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/models';
+
+export const imagePart = b64 => ({ inlineData: { mimeType: 'image/jpeg', data: b64 } });
+
+export async function checkGemini(key, model) {
+  const res = await fetch(`${GEMINI}/${encodeURIComponent(model)}?key=${encodeURIComponent(key)}`).catch(() => {
+    throw new Error('連不上 Gemini，請檢查網路');
+  });
+  if (res.ok) return;
+  const j = await res.json().catch(() => ({}));
+  throw new Error(res.status === 404 ? `找不到 AI 模型「${model}」` : `Gemini API key 有問題：${j.error?.message || res.status}`);
+}
+
+// contents 是整段對話（role: user / model）；回傳解析好的 JSON 和這輪 AI 的原始 content（接著聊要原樣放回去）
+export async function askGemini({ key, model, system, contents, schema }) {
+  const res = await fetch(`${GEMINI}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: system }] },
+      contents,
+      generationConfig: { responseMimeType: 'application/json', responseJsonSchema: schema },
+    }),
+  }).catch(() => {
+    throw new Error('連不上 AI，請檢查網路');
+  });
+  const j = await res.json().catch(() => ({}));
+  if (res.status === 429) throw new Error('AI 免費額度暫時用完了（每分鐘或每天有次數上限），等一下再試。');
+  if (!res.ok) throw new Error(`AI 錯誤 ${res.status}：${j.error?.message || ''}`);
+  const cand = j.candidates?.[0];
+  const text = cand?.content?.parts?.filter(p => !p.thought && p.text).map(p => p.text).join('');
+  if (!text) throw new Error(`AI 沒有回覆（${cand?.finishReason || j.promptFeedback?.blockReason || '原因不明'}）`);
+  return { result: JSON.parse(text), content: { ...cand.content, role: 'model' } };
+}
+
+// ---------- AI 提示詞 ----------
+
+export const TAG_SYSTEM =
+  '你是服裝整理師。使用者會依序給你幾張單品照片，每張是一件衣物或配件。請依照片順序每張回傳一筆資料，筆數必須和照片數一樣。全部用繁體中文。';
+export const TAG_SCHEMA = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          category: { type: 'string', enum: CATS },
+          name: { type: 'string', description: '簡短好認的名稱，例如「深藍直筒牛仔褲」' },
+          color: { type: 'string' },
+          material: { type: 'string' },
+          seasons: { type: 'array', items: { type: 'string', enum: SEASONS }, description: '適合穿的季節' },
+          tags: { type: 'array', items: { type: 'string' }, description: '2~4 個風格關鍵字' },
+        },
+        required: ['category', 'name', 'color', 'material', 'seasons', 'tags'],
+      },
+    },
+  },
+  required: ['items'],
+};
+
+export const STYLE_SYSTEM = `你是專業造型師，正在幫使用者建立「風格錨定」：一份讓任何造型師只看文字，就能照著幫對方搭配的風格說明。
+使用者會給你文字描述和參考圖片。每一輪你要：
+1. reply：用口語簡短說出你目前的理解，並提出 1~3 個最能釐清風格的具體問題（例如偏好的色系、版型鬆緊、常出席的場合、絕對不穿的東西）。如果已經很清楚，就請對方確認，不必硬問。
+2. anchor：輸出目前最新、完整的風格錨定，條列寫出：核心關鍵字、色彩（主色／點綴色／避免的顏色）、版型輪廓、材質、代表單品、避免的元素、搭配原則。
+3. name：這個風格的簡短名稱。
+全部用繁體中文。`;
+export const STYLE_SCHEMA = {
+  type: 'object',
+  properties: {
+    reply: { type: 'string', description: '對使用者說的話：目前理解的重點，加上確認問題' },
+    name: { type: 'string' },
+    anchor: { type: 'string', description: '目前最新、完整的風格錨定' },
+  },
+  required: ['reply', 'name', 'anchor'],
+};
+
+export const OUTFIT_SYSTEM = `你是使用者的私人造型師。根據對方的風格錨定和衣櫃，把已選的單品補成一整套穿搭。
+規則：只能從衣櫃清單裡挑，用 id 指定；一定要包含已選的單品；要符合季節和補充的情境；最近幾天穿過的組合盡量避開。
+衣櫃真的湊不齊時，在 reply 裡簡短說明缺什麼。
+之後對方可能要求調整（例如換外套），每次都回傳調整後的完整一套。全部用繁體中文。`;
+export const OUTFIT_SCHEMA = {
+  type: 'object',
+  properties: {
+    itemIds: { type: 'array', items: { type: 'string' }, description: '整套用到的衣櫃單品 id（含已選的），不要加 #' },
+    reply: { type: 'string', description: '為什麼這樣搭、怎麼穿（紮法、捲袖、配色重點）' },
+  },
+  required: ['itemIds', 'reply'],
+};
+
+export const BUY_SYSTEM = `你是使用者的私人造型師兼理性購物顧問。對方在考慮買照片裡的單品。
+請根據風格錨定和現有衣櫃誠實評估：能跟衣櫃搭出幾套、符不符合風格（會不會把風格帶偏）、會不會跟現有單品重複、有沒有補到衣櫃的缺口。不要為了討好而建議買。
+之後對方可能追問，每次都回傳完整欄位。全部用繁體中文。`;
+export const BUY_SCHEMA = {
+  type: 'object',
+  properties: {
+    verdict: { type: 'string', enum: ['建議買', '可以考慮', '不建議'] },
+    pairsWith: { type: 'array', items: { type: 'string' }, description: '衣櫃裡能跟它搭的單品 id，不要加 #' },
+    similar: { type: 'array', items: { type: 'string' }, description: '衣櫃裡跟它重複或很像的單品 id，不要加 #' },
+    reply: { type: 'string', description: '分析：好不好搭、大概能搭出幾套、風格符合度、是否重複、最後建議' },
+  },
+  required: ['verdict', 'pairsWith', 'similar', 'reply'],
+};

@@ -1,0 +1,675 @@
+import * as L from './lib.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s =>
+  String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const DEFAULTS = { repo: 'xuan150/wardrobe-data', model: 'gemini-3.8-flash' };
+let cfg = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('cfg') || '{}') };
+let store = null, db = L.emptyDb(), sha = null;
+
+const ui = {
+  tab: 'wardrobe',
+  o: { picked: new Set(), season: L.seasonOf(), styleId: '', note: '', chat: null }, // 幫我搭
+  b: { photos: [], note: '', chat: null }, // 該不該買
+  month: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
+  edit: null, // 編輯中的穿搭紀錄
+  s: null, // 討論中的風格
+};
+const TITLES = { wardrobe: '衣櫃', outfit: '幫我搭', buy: '該不該買', log: '穿搭紀錄', style: '風格與設定' };
+const byId = id => db.items.find(i => i.id === id);
+const byStyle = id => db.styles.find(s => s.id === id);
+
+// ---------- 照片 ----------
+
+const blobs = new Map(), urls = new Map();
+function photoBlob(path) {
+  if (!blobs.has(path)) blobs.set(path, store.readBlob(path).catch(e => (blobs.delete(path), Promise.reject(e))));
+  return blobs.get(path);
+}
+async function photoUrl(path) {
+  if (!urls.has(path)) urls.set(path, URL.createObjectURL(await photoBlob(path)));
+  return urls.get(path);
+}
+const blobToB64 = blob =>
+  new Promise((ok, fail) => {
+    const r = new FileReader();
+    r.onload = () => ok(r.result.split(',')[1]);
+    r.onerror = fail;
+    r.readAsDataURL(blob);
+  });
+const photoB64 = async path => blobToB64(await photoBlob(path));
+
+// 縮到長邊 900px 的 JPEG，一張大約幾十 KB
+async function compress(file, max = 900) {
+  const src = URL.createObjectURL(file);
+  try {
+    const im = new Image();
+    im.src = src;
+    await im.decode();
+    const k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(im.naturalWidth * k);
+    c.height = Math.round(im.naturalHeight * k);
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.75));
+    return { blob, b64: await blobToB64(blob), url: URL.createObjectURL(blob) };
+  } finally {
+    URL.revokeObjectURL(src);
+  }
+}
+
+// 照片從私人 repo 讀，要帶 token，所以捲到附近才載入
+const io = new IntersectionObserver(
+  entries => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      io.unobserve(e.target);
+      photoUrl(e.target.dataset.photo).then(u => (e.target.src = u), () => e.target.classList.add('broken'));
+    }
+  },
+  { rootMargin: '300px' },
+);
+const hydrate = root => root.querySelectorAll('img[data-photo]').forEach(im => io.observe(im));
+const img = (path, cls = '') => (path ? `<img class="${cls}" data-photo="${esc(path)}" alt="">` : `<div class="${cls} nophoto"></div>`);
+
+// ---------- 存取 ----------
+
+let chain = Promise.resolve();
+function serial(fn) {
+  // GitHub 同時寫入會互相衝突，一律排隊
+  const run = chain.then(fn);
+  chain = run.catch(() => {});
+  return run;
+}
+const save = msg => serial(async () => (sha = await store.writeJson('data.json', db, sha, msg)));
+async function upload(photo) {
+  const path = `photos/${L.uid()}.jpg`;
+  await serial(() => store.writeFile(path, photo.b64, '新增照片'));
+  blobs.set(path, Promise.resolve(photo.blob));
+  return path;
+}
+async function connect() {
+  const s = L.githubStore(cfg.ghToken, cfg.repo);
+  await s.ping();
+  const r = await s.readJson('data.json');
+  store = s;
+  db = { ...L.emptyDb(), ...(r?.data || {}) };
+  sha = r?.sha || null;
+  ui.o.styleId = (db.styles.find(x => x.primary) || db.styles[0])?.id || '';
+}
+
+// ---------- AI ----------
+
+const ai = (system, contents, schema) => L.askGemini({ key: cfg.geminiKey, model: cfg.model, system, contents, schema });
+async function chatSend(chat, system, schema, parts) {
+  chat.contents.push({ role: 'user', parts });
+  try {
+    const { result, content } = await ai(system, chat.contents, schema);
+    chat.contents.push(content);
+    return result;
+  } catch (e) {
+    chat.contents.pop();
+    throw e;
+  }
+}
+const turnOf = (kind, r) =>
+  kind === 'outfit'
+    ? { text: r.reply, itemIds: L.validIds(r.itemIds, db.items) }
+    : { text: r.reply, verdict: r.verdict, pairsWith: L.validIds(r.pairsWith, db.items), similar: L.validIds(r.similar, db.items) };
+
+// ---------- 介面小工具 ----------
+
+function toast(msg, err = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = err ? 'err' : '';
+  t.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => (t.hidden = true), err ? 8000 : 3500);
+}
+const busyLabel = s => ($('#busy span').textContent = s);
+async function busy(label, fn) {
+  busyLabel(label);
+  $('#busy').hidden = false;
+  try {
+    return await fn();
+  } catch (e) {
+    console.error(e);
+    toast(e.message || String(e), true);
+  } finally {
+    $('#busy').hidden = true;
+  }
+}
+function sheet(html) {
+  const s = $('#sheet');
+  s.innerHTML = `<div class="sheet-bar"><button data-act="close">✕ 關閉</button></div><div class="sheet-body">${html}</div>`;
+  s.hidden = false;
+  hydrate(s);
+}
+function closeSheet() {
+  $('#sheet').hidden = true;
+  ui.edit = ui.s = null;
+}
+const toBottom = () => requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight));
+function toggle(set, el) {
+  const id = el.dataset.id;
+  set.has(id) ? set.delete(id) : set.add(id);
+  el.classList.toggle('on', set.has(id));
+}
+const chips = (list, cur, act) =>
+  `<div class="chips">${list.map(c => `<button type="button" class="chip${c === cur ? ' on' : ''}" data-act="${act}" data-v="${c}">${c}</button>`).join('')}</div>`;
+const thumbs = ids =>
+  `<div class="strip">${ids.map(byId).filter(Boolean).map(i => `<button class="thumb" data-act="item" data-id="${i.id}">${img(i.photo)}<span>${esc(i.name)}</span></button>`).join('')}</div>`;
+
+// 從衣櫃挑單品（類別篩選只切換顯示，不重畫，免得打到一半的字不見）
+function picker(sel, act) {
+  return `<div class="picker">${chips(['全部', ...L.CATS], '全部', 'pickfilter')}
+  <div class="grid small">${
+    [...db.items].reverse().map(i => `<button type="button" class="card${sel.has(i.id) ? ' on' : ''}" data-cat="${esc(i.category)}" data-act="${act}" data-id="${i.id}">${img(i.photo)}<span>${esc(i.name)}</span></button>`).join('') ||
+    '<p class="hint">衣櫃裡還沒有單品。</p>'
+  }</div></div>`;
+}
+
+const HELP = `<details class="help"><summary>怎麼拿到這兩把鑰匙？</summary>
+<p><b>Gemini API key</b>（免費，不用綁卡）</p>
+<ol><li>打開 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>，用個人 Google 帳號登入</li>
+<li>按「Create API key」，複製貼上</li></ol>
+<p><b>GitHub token</b></p>
+<ol><li>打開 <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub 建立 token 的頁面</a></li>
+<li>名稱隨便取，到期日（Expiration）選最長</li>
+<li>Repository access 選「Only select repositories」，只勾 <b>wardrobe-data</b></li>
+<li>權限（Permissions）加入 <b>Contents</b>，設成「Read and write」</li>
+<li>按 Generate token，複製貼上</li></ol>
+<p class="hint">鑰匙只存在這台裝置。iPhone 請先「加入主畫面」，從圖示打開後再貼（主畫面 App 和 Safari 是分開存的）。換裝置時再貼一次就好，資料都在 GitHub 上。</p></details>`;
+
+const setupForm = () => `<form data-form="setup" class="stack">
+  <label>Gemini API key<input name="geminiKey" type="password" autocomplete="off" required value="${esc(cfg.geminiKey)}"></label>
+  <label>GitHub token<input name="ghToken" type="password" autocomplete="off" required value="${esc(cfg.ghToken)}"></label>
+  <label>資料 repo<input name="repo" required value="${esc(cfg.repo)}"></label>
+  <label>AI 模型<input name="model" required value="${esc(cfg.model)}"></label>
+  <button class="btn primary block">儲存並連線</button></form>`;
+
+// ---------- 畫面 ----------
+
+const VIEWS = {
+  wardrobe() {
+    const { count } = L.stats(db.outfits);
+    return `<div class="pad">
+    <label class="btn primary block">＋ 拍照／選照片新增（可一次多張）<input type="file" accept="image/*" multiple hidden data-change="add-items"></label>
+    ${db.items.length ? '' : `<p class="hint">衣櫃還是空的。建議先到「風格」建立你的風格，再把衣服一件件拍進來（一張照片一件、背景單純，AI 比較好辨識）。</p>`}
+    <div class="picker">${chips(['全部', ...L.CATS], '全部', 'pickfilter')}
+    <div class="grid">${[...db.items].reverse().map(i => `<button class="card" data-cat="${esc(i.category)}" data-act="item" data-id="${i.id}">${img(i.photo)}<span>${esc(i.name)}</span><small>${count[i.id] ? `穿過 ${count[i.id]} 次` : '還沒穿過'}</small></button>`).join('')}</div></div></div>`;
+  },
+
+  outfit() {
+    const o = ui.o;
+    if (o.chat) return chatView(o.chat, 'outfit');
+    return `<div class="pad">
+    <h3>已經決定要穿的（可以不選）</h3>${picker(o.picked, 'pick-o')}
+    <h3>季節</h3>${chips(L.SEASONS, o.season, 'season')}
+    ${db.styles.length
+      ? `<h3>風格</h3><select data-bind="o.styleId">${db.styles.map(s => `<option value="${s.id}"${s.id === o.styleId ? ' selected' : ''}>${esc(s.name)}${s.primary ? '（主要）' : ''}</option>`).join('')}</select>`
+      : '<p class="hint">還沒有設定風格，建議先到「風格」建立。</p>'}
+    <h3>補充</h3><textarea data-bind="o.note" placeholder="例如：今天要見客戶、會走很多路、晚上會變冷">${esc(o.note)}</textarea>
+    <button class="btn primary block gap" data-act="outfit-go">幫我搭</button></div>`;
+  },
+
+  buy() {
+    const b = ui.b;
+    if (b.chat) return chatView(b.chat, 'buy');
+    return `<div class="pad stack">
+    <label class="btn primary block">📷 拍下想買的單品（可多張不同角度）<input type="file" accept="image/*" multiple hidden data-change="buy-photos"></label>
+    ${b.photos.length ? `<div class="strip">${b.photos.map((p, k) => `<div class="thumb"><img src="${p.url}" alt=""><button class="x" data-act="buy-rm" data-k="${k}">✕</button></div>`).join('')}</div>` : ''}
+    <textarea data-bind="b.note" placeholder="補充：價格、品牌、尺寸、材質、打算什麼場合穿…">${esc(b.note)}</textarea>
+    <button class="btn primary block" data-act="buy-go"${b.photos.length ? '' : ' disabled'}>幫我判斷</button></div>`;
+  },
+
+  log() {
+    const m = ui.month, y = m.getFullYear(), mo = m.getMonth();
+    const today = L.ymd(new Date()), byDate = {};
+    for (const o of db.outfits) (byDate[o.date] ||= []).push(o);
+    const cells = Array.from({ length: new Date(y, mo, 1).getDay() }, () => '<div></div>');
+    for (let d = 1; d <= new Date(y, mo + 1, 0).getDate(); d++) {
+      const key = L.ymd(new Date(y, mo, d)), list = byDate[key] || [];
+      const cover = list.map(o => o.photo || byId(o.itemIds[0])?.photo).find(Boolean);
+      cells.push(`<button class="day${key === today ? ' today' : ''}" data-act="day" data-d="${key}">${cover ? img(cover) : ''}<span>${d}</span></button>`);
+    }
+    return `<div class="pad">
+    <div class="month"><button class="btn" data-act="month" data-v="-1">‹</button><b>${y} 年 ${mo + 1} 月</b><button class="btn" data-act="month" data-v="1">›</button></div>
+    <div class="cal">${[...'日一二三四五六'].map(w => `<div class="wd">${w}</div>`).join('')}${cells.join('')}</div>
+    <button class="btn primary block" data-act="day" data-d="${today}">記錄今天的穿搭</button></div>`;
+  },
+
+  style() {
+    return `<div class="pad stack">
+    ${db.styles.map(s => `<div class="style-card">
+      <div class="row between"><b>${esc(s.name)}</b>${s.primary ? '<span class="badge">主要</span>' : `<button class="btn small" data-act="style-primary" data-id="${s.id}">設為主要</button>`}</div>
+      ${s.refs?.length ? `<div class="strip">${s.refs.map(p => img(p)).join('')}</div>` : ''}
+      <details><summary>看風格錨定</summary><p class="pre">${esc(s.anchor)}</p></details>
+      <div class="row"><button class="btn" data-act="style-edit" data-id="${s.id}">調整這個風格</button><button class="btn danger" data-act="style-del" data-id="${s.id}">刪除</button></div>
+    </div>`).join('') || '<p class="hint">還沒有風格。按下面開始：貼上你整理好的文字、加幾張參考圖，AI 會跟你來回確認，直到抓準你的風格。</p>'}
+    <button class="btn primary block" data-act="style-new">＋ 新增風格</button>
+    <details class="settings"><summary>連線設定</summary>${setupForm()}${HELP}</details></div>`;
+  },
+};
+
+function chatView(chat, kind) {
+  const bubbles = chat.turns.map(t => (t.me ? meBubble(t) : aiBubble(t, kind))).join('');
+  const actions =
+    kind === 'outfit'
+      ? '<button class="btn primary" data-act="wear">今天就穿這套</button><button class="btn" data-act="outfit-reset">重新開始</button>'
+      : '<button class="btn primary" data-act="buy-add">買了！加入衣櫃</button><button class="btn" data-act="buy-reset">換一件</button>';
+  return `<div class="pad"><div class="chat">${bubbles}</div>
+  <form data-form="follow" data-kind="${kind}" class="composer"><input name="q" autocomplete="off" placeholder="${kind === 'outfit' ? '想調整什麼？例如：外套換掉' : '想追問什麼？'}"><button class="btn primary">送出</button></form>
+  <div class="row">${actions}</div></div>`;
+}
+const meBubble = t =>
+  `<div class="bubble me">${t.imgs?.length ? `<div class="strip">${t.imgs.map(u => `<img src="${esc(u)}" alt="">`).join('')}</div>` : ''}${t.text ? `<p>${esc(t.text)}</p>` : ''}</div>`;
+function aiBubble(t, kind) {
+  const strip = (ids, label) => (ids?.length ? `<h4>${label}</h4>${thumbs(ids)}` : '');
+  return `<div class="bubble ai">
+  ${t.verdict ? `<span class="verdict v${['建議買', '可以考慮', '不建議'].indexOf(t.verdict)}">${esc(t.verdict)}</span>` : ''}
+  ${kind === 'outfit' ? strip(t.itemIds, '這一套') : ''}
+  <p>${esc(t.text)}</p>
+  ${kind === 'buy' ? strip(t.pairsWith, '能搭的單品') + strip(t.similar, '很像／重複的單品') : ''}</div>`;
+}
+
+function render() {
+  $('#title').textContent = store ? TITLES[ui.tab] : '穿搭小幫手';
+  $('#tabs').hidden = !store;
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
+  const v = $('#view');
+  v.innerHTML = store
+    ? VIEWS[ui.tab]()
+    : `<div class="pad"><p>第一次使用：貼上兩把鑰匙就能開始（只存在這台裝置）。</p>${setupForm()}${HELP}</div>`;
+  hydrate(v);
+}
+
+// ---------- 彈出頁 ----------
+
+function openItem(id) {
+  const it = byId(id);
+  if (!it) return;
+  const st = L.stats(db.outfits);
+  const dates = [...(st.dates[id] || [])].sort().reverse();
+  const pairs = Object.entries(st.pairs[id] || {}).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([p, n]) => [byId(p), n]).filter(([p]) => p);
+  sheet(`${img(it.photo, 'hero')}
+  <form data-form="item" data-id="${id}" class="stack">
+    <label>名稱<input name="name" value="${esc(it.name)}"></label>
+    <label>類別<select name="category">${L.CATS.map(c => `<option${c === it.category ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
+    <label>顏色<input name="color" value="${esc(it.color)}"></label>
+    <label>材質<input name="material" value="${esc(it.material)}"></label>
+    <fieldset><legend>季節</legend>${L.SEASONS.map(s => `<label class="chk"><input type="checkbox" name="seasons" value="${s}"${it.seasons.includes(s) ? ' checked' : ''}>${s}</label>`).join('')}</fieldset>
+    <label>風格關鍵字（用頓號分隔）<input name="tags" value="${esc(it.tags.join('、'))}"></label>
+    <label>備註<textarea name="note" placeholder="例如：偏大一號、怕皺">${esc(it.note)}</textarea></label>
+    <button class="btn primary block">儲存修改</button>
+  </form>
+  <h3>穿過 ${dates.length} 次</h3>
+  ${dates.length ? `<p class="hint">${dates.slice(0, 8).join('、')}${dates.length > 8 ? '…' : ''}</p>` : '<p class="hint">還沒有紀錄。</p>'}
+  ${pairs.length ? `<h3>常一起搭</h3><div class="strip">${pairs.map(([p, n]) => `<button class="thumb" data-act="item" data-id="${p.id}">${img(p.photo)}<span>${esc(p.name)} ×${n}</span></button>`).join('')}</div>` : ''}
+  <button class="btn danger block gap" data-act="del-item" data-id="${id}">刪除這件</button>`);
+}
+
+function openDay(date) {
+  const list = db.outfits.filter(o => o.date === date);
+  sheet(`<h2>${date}</h2>
+  ${list.map(o => `<div class="entry">${o.photo ? img(o.photo, 'hero') : ''}${thumbs(o.itemIds)}${o.note ? `<p>${esc(o.note)}</p>` : ''}
+    <div class="row"><button class="btn" data-act="edit-outfit" data-id="${o.id}">編輯${o.photo ? '' : '／補照片'}</button><button class="btn danger" data-act="del-outfit" data-id="${o.id}">刪除</button></div></div>`).join('') || '<p class="hint">這天還沒有紀錄。</p>'}
+  <button class="btn primary block" data-act="new-outfit" data-d="${date}">＋ 新增這天的穿搭</button>`);
+}
+
+function openEditor() {
+  const e = ui.edit;
+  sheet(`<h2>${e.date} 的穿搭</h2>
+  <label class="btn block">📷 ${e.photo || e.newPhoto ? '換一張' : '拍／選'}穿搭照（可以不拍）<input type="file" accept="image/*" hidden data-change="ootd-photo"></label>
+  ${e.newPhoto ? `<img class="hero" src="${e.newPhoto.url}" alt="">` : e.photo ? img(e.photo, 'hero') : ''}
+  <h3>穿了哪些單品</h3>${picker(e.sel, 'pick-edit')}
+  <h3>備註</h3><textarea data-bind="edit.note" placeholder="場合、心得…">${esc(e.note)}</textarea>
+  <button class="btn primary block gap" data-act="save-outfit">儲存</button>`);
+}
+
+function openStyleChat() {
+  const s = ui.s, base = s.styleId && byStyle(s.styleId);
+  const bubbles = s.chat.turns
+    .map(t => (t.me ? meBubble(t) : `<div class="bubble ai"><p>${esc(t.text)}</p><details><summary>目前的風格錨定草稿</summary><p class="pre">${esc(t.anchor)}</p></details></div>`))
+    .join('');
+  sheet(`<h2>${base ? `調整「${esc(base.name)}」` : '建立新風格'}</h2>
+  <div class="chat">${bubbles || `<p class="hint">${base ? '說說想怎麼調整，或加新的參考圖。' : '把你整理好的風格描述貼上來，再加幾張參考圖（喜歡的穿搭照）。'}</p>`}</div>
+  ${s.pending.length ? `<div class="strip">${s.pending.map((p, k) => `<div class="thumb"><img src="${p.url}" alt=""><button class="x" data-act="style-rm" data-k="${k}">✕</button></div>`).join('')}</div>` : ''}
+  <form data-form="style-send" class="stack gap"><textarea data-bind="s.draft" placeholder="輸入文字…">${esc(s.draft)}</textarea>
+  <div class="row"><label class="btn">＋ 參考圖<input type="file" accept="image/*" multiple hidden data-change="style-imgs"></label><button class="btn primary">送出</button></div></form>
+  ${s.latest ? '<button class="btn primary block gap" data-act="style-save">就是這樣，存起來</button>' : ''}`);
+  if (s.chat.turns.length) requestAnimationFrame(() => ($('#sheet').scrollTop = 1e9));
+}
+
+// ---------- 動作 ----------
+
+async function addPhotos(photos) {
+  const tagged = [];
+  for (let i = 0; i < photos.length; i += 6) {
+    busyLabel(`AI 辨識中（${i + 1}/${photos.length}）…`);
+    const batch = photos.slice(i, i + 6);
+    const parts = batch.flatMap((p, k) => [{ text: `第 ${k + 1} 張：` }, L.imagePart(p.b64)]);
+    const { result } = await ai(L.TAG_SYSTEM, [{ role: 'user', parts }], L.TAG_SCHEMA);
+    batch.forEach((p, k) => tagged.push([p, result.items?.[k] || {}]));
+  }
+  busyLabel('上傳中…');
+  const taken = new Set(db.items.map(i => i.id));
+  for (const [p, t] of tagged) {
+    const id = L.shortId(taken);
+    taken.add(id);
+    db.items.push({
+      id,
+      photo: await upload(p),
+      category: L.CATS.includes(t.category) ? t.category : L.CATS[0],
+      name: t.name || '未命名',
+      color: t.color || '',
+      material: t.material || '',
+      seasons: (t.seasons || []).filter(s => L.SEASONS.includes(s)),
+      tags: t.tags || [],
+      note: '',
+      createdAt: L.ymd(new Date()),
+    });
+  }
+  await save(`新增 ${tagged.length} 件單品`);
+  toast(`已加入 ${tagged.length} 件，點進去可以修改`);
+}
+
+async function compressAll(files, push) {
+  for (const [k, f] of files.entries()) {
+    busyLabel(`處理照片（${k + 1}/${files.length}）…`);
+    push(await compress(f));
+  }
+}
+
+const ACT = {
+  close() {
+    if (ui.s?.chat.turns.length && !confirm('風格還沒存起來，確定離開？')) return;
+    closeSheet();
+  },
+  item: el => openItem(el.dataset.id),
+  pickfilter(el) {
+    const box = el.closest('.picker');
+    box.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === el));
+    box.querySelectorAll('.card').forEach(c => (c.hidden = el.dataset.v !== '全部' && c.dataset.cat !== el.dataset.v));
+  },
+  'pick-o': el => toggle(ui.o.picked, el),
+  'pick-edit': el => toggle(ui.edit.sel, el),
+  season(el) {
+    ui.o.season = el.dataset.v;
+    el.parentElement.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === el));
+  },
+
+  async 'del-item'(el) {
+    const it = byId(el.dataset.id);
+    if (!confirm(`確定刪除「${it.name}」？穿搭紀錄裡也會拿掉這件。`)) return;
+    db.items = db.items.filter(i => i !== it);
+    db.outfits.forEach(o => (o.itemIds = o.itemIds.filter(id => id !== it.id)));
+    await busy('刪除中…', async () => {
+      await save(`刪除 ${it.name}`);
+      closeSheet();
+    });
+    render();
+  },
+
+  async 'outfit-go'() {
+    if (!db.items.length) return toast('衣櫃還是空的，先去新增幾件吧', true);
+    await busy('造型師思考中…', async () => {
+      const o = ui.o, style = byStyle(o.styleId), note = o.note.trim();
+      const picked = db.items.filter(i => o.picked.has(i.id));
+      const text = [
+        `【風格錨定${style ? `：${style.name}` : ''}】`, style?.anchor || '（還沒設定風格，請以耐看、協調為原則）', '',
+        '【衣櫃】', L.wardrobeText(db.items), '',
+        '【最近穿過】', L.recentText(db.outfits, db.items, new Date()), '',
+        '【這次】', `季節：${o.season}`,
+        `已選：${picked.length ? `\n${picked.map(L.itemLine).join('\n')}` : '沒有指定，請幫我挑一整套'}`,
+        `補充：${note || '無'}`,
+      ].join('\n');
+      const parts = [{ text }];
+      for (const i of picked) parts.push({ text: `已選單品 #${i.id} 的照片：` }, L.imagePart(await photoB64(i.photo)));
+      const chat = { contents: [], turns: [] };
+      const r = await chatSend(chat, L.OUTFIT_SYSTEM, L.OUTFIT_SCHEMA, parts);
+      chat.turns.push({ me: true, text: [o.season, picked.map(i => i.name).join('、') || '全部交給你', note].filter(Boolean).join('｜') }, turnOf('outfit', r));
+      o.chat = chat;
+    });
+    render();
+  },
+  async wear() {
+    const last = [...ui.o.chat.turns].reverse().find(t => t.itemIds);
+    if (!last?.itemIds.length) return toast('這一套沒有可以記錄的單品', true);
+    db.outfits.push({ id: L.uid(), date: L.ymd(new Date()), itemIds: last.itemIds, photo: null, note: '' });
+    await busy('記錄中…', async () => {
+      await save('記錄今天的穿搭');
+      toast('已記到今天，可以到「紀錄」補上穿搭照');
+    });
+  },
+  'outfit-reset'() {
+    Object.assign(ui.o, { picked: new Set(), note: '', chat: null });
+    render();
+  },
+
+  'buy-rm'(el) {
+    ui.b.photos.splice(+el.dataset.k, 1);
+    render();
+  },
+  async 'buy-go'() {
+    await busy('造型師評估中…', async () => {
+      const b = ui.b, note = b.note.trim();
+      const styles = db.styles.map(s => `【風格錨定：${s.name}${s.primary ? '（主要）' : ''}】\n${s.anchor}`).join('\n\n') || '（還沒設定風格）';
+      const text = `${styles}\n\n【衣櫃】\n${L.wardrobeText(db.items)}\n\n【考慮要買的單品】\n補充：${note || '無'}\n照片如下：`;
+      const chat = { contents: [], turns: [] };
+      const r = await chatSend(chat, L.BUY_SYSTEM, L.BUY_SCHEMA, [{ text }, ...b.photos.map(p => L.imagePart(p.b64))]);
+      chat.turns.push({ me: true, text: note || '這件值得買嗎？', imgs: b.photos.map(p => p.url) }, turnOf('buy', r));
+      b.chat = chat;
+    });
+    render();
+  },
+  async 'buy-add'() {
+    if (!confirm('用第一張照片把它加入衣櫃？')) return;
+    await busy('加入衣櫃…', () => addPhotos([ui.b.photos[0]]));
+    render();
+  },
+  'buy-reset'() {
+    ui.b.photos.forEach(p => URL.revokeObjectURL(p.url));
+    ui.b = { photos: [], note: '', chat: null };
+    render();
+  },
+
+  month(el) {
+    ui.month = new Date(ui.month.getFullYear(), ui.month.getMonth() + +el.dataset.v, 1);
+    render();
+  },
+  day: el => openDay(el.dataset.d),
+  'new-outfit'(el) {
+    ui.edit = { id: null, date: el.dataset.d, sel: new Set(), photo: null, newPhoto: null, note: '' };
+    openEditor();
+  },
+  'edit-outfit'(el) {
+    const o = db.outfits.find(x => x.id === el.dataset.id);
+    ui.edit = { id: o.id, date: o.date, sel: new Set(o.itemIds), photo: o.photo, newPhoto: null, note: o.note };
+    openEditor();
+  },
+  async 'save-outfit'() {
+    const e = ui.edit;
+    if (!e.sel.size && !e.newPhoto && !e.photo) return toast('至少拍張照或選一件單品', true);
+    const ok = await busy('儲存中…', async () => {
+      const data = { date: e.date, itemIds: [...e.sel], photo: e.newPhoto ? await upload(e.newPhoto) : e.photo, note: e.note.trim() };
+      if (e.id) Object.assign(db.outfits.find(o => o.id === e.id), data);
+      else db.outfits.push({ id: L.uid(), ...data });
+      await save(`穿搭紀錄 ${e.date}`);
+      return true;
+    });
+    if (ok) openDay(e.date);
+    render();
+  },
+  async 'del-outfit'(el) {
+    const o = db.outfits.find(x => x.id === el.dataset.id);
+    if (!confirm('確定刪除這筆穿搭紀錄？')) return;
+    db.outfits = db.outfits.filter(x => x !== o);
+    await busy('刪除中…', () => save(`刪除穿搭紀錄 ${o.date}`));
+    openDay(o.date);
+    render();
+  },
+
+  'style-new'(el) {
+    ui.s = { styleId: el.dataset.id || null, chat: { contents: [], turns: [] }, pending: [], newRefs: [], latest: null, draft: '' };
+    openStyleChat();
+  },
+  'style-edit': el => ACT['style-new'](el),
+  'style-rm'(el) {
+    ui.s.pending.splice(+el.dataset.k, 1);
+    openStyleChat();
+  },
+  async 'style-save'() {
+    const s = ui.s;
+    const name = prompt('幫這個風格取個名字', s.latest.name);
+    if (name === null) return;
+    await busy('儲存風格…', async () => {
+      const refs = [];
+      for (const p of s.newRefs) refs.push(await upload(p));
+      let st = s.styleId && byStyle(s.styleId);
+      if (!st) db.styles.push((st = { id: L.uid(), refs: [], primary: !db.styles.length }));
+      Object.assign(st, { name: name.trim() || s.latest.name, anchor: s.latest.anchor, refs: [...st.refs, ...refs] });
+      await save(`風格：${st.name}`);
+      ui.o.styleId ||= st.id;
+      closeSheet();
+      toast('風格已存好');
+    });
+    render();
+  },
+  async 'style-primary'(el) {
+    db.styles.forEach(s => (s.primary = s.id === el.dataset.id));
+    await busy('儲存中…', () => save('更換主要風格'));
+    render();
+  },
+  async 'style-del'(el) {
+    const st = byStyle(el.dataset.id);
+    if (!confirm(`確定刪除風格「${st.name}」？`)) return;
+    db.styles = db.styles.filter(s => s !== st);
+    if (st.primary && db.styles[0]) db.styles[0].primary = true;
+    if (ui.o.styleId === st.id) ui.o.styleId = db.styles[0]?.id || '';
+    await busy('刪除中…', () => save(`刪除風格：${st.name}`));
+    render();
+  },
+};
+
+const CHANGE = {
+  async 'add-items'(files) {
+    await busy('處理照片…', async () => {
+      const photos = [];
+      await compressAll(files, p => photos.push(p));
+      await addPhotos(photos);
+    });
+    render();
+  },
+  async 'buy-photos'(files) {
+    await busy('處理照片…', () => compressAll(files, p => ui.b.photos.push(p)));
+    render();
+  },
+  async 'ootd-photo'(files) {
+    await busy('處理照片…', async () => (ui.edit.newPhoto = await compress(files[0], 1000)));
+    openEditor();
+  },
+  async 'style-imgs'(files) {
+    await busy('處理照片…', () => compressAll(files, p => ui.s.pending.push(p)));
+    openStyleChat();
+  },
+};
+
+const FORM = {
+  async setup(form) {
+    const f = Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, v.trim()]));
+    cfg = { ...cfg, ...f };
+    localStorage.setItem('cfg', JSON.stringify(cfg));
+    await busy('連線中…', async () => {
+      await L.checkGemini(cfg.geminiKey, cfg.model);
+      await connect();
+      toast('連線成功');
+    });
+    render();
+  },
+  async item(form) {
+    const it = byId(form.dataset.id), f = new FormData(form);
+    Object.assign(it, {
+      name: f.get('name').trim() || it.name,
+      category: f.get('category'),
+      color: f.get('color').trim(),
+      material: f.get('material').trim(),
+      seasons: f.getAll('seasons'),
+      tags: f.get('tags').split(/[、,，\s]+/).filter(Boolean),
+      note: f.get('note').trim(),
+    });
+    await busy('儲存中…', async () => {
+      await save(`修改 ${it.name}`);
+      closeSheet();
+      toast('已儲存');
+    });
+    render();
+  },
+  async follow(form) {
+    const q = form.q.value.trim();
+    if (!q) return;
+    const kind = form.dataset.kind, chat = kind === 'outfit' ? ui.o.chat : ui.b.chat;
+    const [system, schema] = kind === 'outfit' ? [L.OUTFIT_SYSTEM, L.OUTFIT_SCHEMA] : [L.BUY_SYSTEM, L.BUY_SCHEMA];
+    await busy('思考中…', async () => {
+      const r = await chatSend(chat, system, schema, [{ text: q }]);
+      chat.turns.push({ me: true, text: q }, turnOf(kind, r));
+    });
+    render();
+    toBottom();
+  },
+  async 'style-send'() {
+    const s = ui.s, q = s.draft.trim();
+    if (!q && !s.pending.length) return;
+    await busy('造型師整理中…', async () => {
+      const parts = [], base = s.styleId && byStyle(s.styleId);
+      if (base && !s.chat.contents.length) {
+        parts.push({ text: `【目前的風格錨定：${base.name}】\n${base.anchor}\n\n以下是我想調整或補充的地方。原本的參考圖也附上。` });
+        for (const p of base.refs.slice(0, 6)) parts.push(L.imagePart(await photoB64(p)));
+      }
+      if (q) parts.push({ text: q });
+      s.pending.forEach(p => parts.push(L.imagePart(p.b64)));
+      const r = await chatSend(s.chat, L.STYLE_SYSTEM, L.STYLE_SCHEMA, parts);
+      s.chat.turns.push({ me: true, text: q, imgs: s.pending.map(p => p.url) }, { text: r.reply, anchor: r.anchor });
+      s.latest = { name: r.name, anchor: r.anchor };
+      s.newRefs.push(...s.pending);
+      s.pending = [];
+      s.draft = '';
+    });
+    openStyleChat();
+  },
+};
+
+// ---------- 事件 ----------
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act],[data-tab]');
+  if (!el) return;
+  if (el.dataset.tab) {
+    ui.tab = el.dataset.tab;
+    render();
+    window.scrollTo(0, 0);
+  } else ACT[el.dataset.act]?.(el);
+});
+document.addEventListener('change', e => {
+  const name = e.target.dataset.change;
+  if (!name) return;
+  const files = [...e.target.files];
+  e.target.value = ''; // 同一張可以再選一次
+  if (files.length) CHANGE[name](files);
+});
+document.addEventListener('input', e => {
+  const b = e.target.dataset.bind;
+  if (!b) return;
+  const [o, k] = b.split('.');
+  ui[o][k] = e.target.value;
+});
+document.addEventListener('submit', e => {
+  e.preventDefault();
+  FORM[e.target.dataset.form]?.(e.target);
+});
+$('#toast').addEventListener('click', e => (e.currentTarget.hidden = true));
+
+if (cfg.ghToken && cfg.geminiKey) await busy('讀取衣櫃…', connect);
+render();
