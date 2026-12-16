@@ -33,6 +33,7 @@ const ICONS = {
   left: '<path d="M14.5 6 8.5 12l6 6"/>',
   right: '<path d="m9.5 6 6 6-6 6"/>',
   refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.8 4.5v4.2h-4.2"/>',
+  down: '<path d="m7 10 5 5 5-5"/>',
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 const TABS = [['wardrobe', 'hanger', '衣櫃'], ['outfit', 'wand', '幫我搭'], ['buy', 'bag', '該買嗎'], ['log', 'calendar', '紀錄'], ['style', 'palette', '風格']];
@@ -200,6 +201,7 @@ function ask(msg, { ok = '好', danger = false, value } = {}) {
   f.querySelector('p').textContent = msg;
   Object.assign(f.elements.ok, { textContent: ok, className: `btn ${danger ? 'danger' : 'primary'}` });
   f.elements.v.hidden = value === undefined;
+  d.classList.toggle('with-input', value !== undefined); // 有輸入框就貼齊上方，避開鍵盤
   f.elements.v.value = value ?? '';
   d.returnValue = '';
   d.showModal();
@@ -247,15 +249,20 @@ const tagsPickBody = () =>
   `<input data-pick-search autocomplete="off" placeholder="搜尋標籤…">
   <div class="tagwrap">${db.tags.map(t => `<button type="button" class="chip${pick.set.has(t) ? ' on' : ''}" data-act="pick-tag" data-v="${esc(t)}">${esc(t)}</button>`).join('')}<button type="button" class="chip" data-act="pick-new-tag">＋ 新增</button></div>`;
 function renderPick() {
-  const d = $('#pick');
-  d.innerHTML = `<div class="pick-bar"><h2>${esc(pick.title)}</h2><button class="bar-save" data-act="pick-done">完成</button></div>
+  $('#pick .pick-sheet').innerHTML = `<div class="pick-bar"><h2>${esc(pick.title)}</h2><button class="icon-btn" data-act="pick-done" aria-label="完成">${ic('down')}</button></div>
   <div class="pick-body">${pick.mode === 'tags' ? tagsPickBody() : picker(pick.set, 'pick-item')}</div>`;
-  hydrate(d);
+  hydrate($('#pick'));
 }
 function openPick(opts) {
   pick = opts;
   renderPick();
-  $('#pick').showModal();
+  $('#pick').hidden = false;
+  $('.pick-sheet', $('#pick')).animate([{ transform: 'translateY(100%)' }, { transform: 'none' }], { duration: 300, easing: 'cubic-bezier(.2,.9,.3,1)' });
+}
+function closePick() {
+  const p = $('#pick');
+  if (p.hidden) return;
+  $('.pick-sheet', p).animate([{ transform: 'none' }, { transform: 'translateY(100%)' }], { duration: 200, easing: 'ease-in' }).onfinish = () => (p.hidden = true);
 }
 
 const HELP = `<details class="help"><summary>怎麼拿到這兩把鑰匙？</summary>
@@ -533,7 +540,7 @@ const ACT = {
     renderPick();
     pick.onChange();
   },
-  'pick-done': () => $('#pick').close(),
+  'pick-done': () => closePick(),
   'pick-add-o': () => openPick({ title: '加入單品', mode: 'items', set: ui.o.picked, onChange: render }),
   'pick-add-edit': () => openPick({ title: '加入單品', mode: 'items', set: ui.edit.sel, onChange: openEditor }),
   'pick-add-tags': () => openPick({ title: '選風格標籤', mode: 'tags', set: ui.itemTags, onChange: () => ($('#itemtags').innerHTML = selectedTagsHtml(ui.itemTags)) }),
@@ -874,8 +881,34 @@ document.addEventListener('submit', e => {
   FORM[e.target.dataset.form]?.(e.target);
 });
 $('#toast').addEventListener('click', e => (e.currentTarget.hidden = true));
-// 挑選器：點視窗外（backdrop）就關起來
-$('#pick').addEventListener('click', e => e.target === e.currentTarget && e.currentTarget.close());
+// 挑選器：點半透明背景關閉；往下拖超過一段距離也關（內容捲到頂才接管，不然會跟捲動打架）
+$('#pick').addEventListener('click', e => e.target.id === 'pick' && closePick());
+{
+  const s = $('#pick .pick-sheet');
+  let sy = null;
+  s.addEventListener('touchstart', e => {
+    const body = s.querySelector('.pick-body');
+    // 抓柄／標題列隨時可拖；清單區只有捲到頂才接管，免得跟捲動打架
+    sy = e.target.closest('.pick-bar') || !body || body.scrollTop <= 0 ? e.touches[0].clientY : null;
+  }, { passive: true });
+  s.addEventListener('touchmove', e => {
+    if (sy === null) return;
+    const dy = e.touches[0].clientY - sy;
+    if (dy > 8) s.style.transform = `translateY(${dy - 8}px)`;
+  }, { passive: true });
+  s.addEventListener('touchend', e => {
+    if (sy === null) return;
+    const dy = e.changedTouches[0].clientY - sy;
+    sy = null;
+    if (dy > 110) {
+      s.animate([{ transform: `translateY(${dy - 8}px)` }, { transform: 'translateY(100%)' }], { duration: 160, easing: 'ease-in' }).onfinish = () => (($('#pick').hidden = true), (s.style.transform = ''));
+      return;
+    }
+    s.style.transition = 'transform .2s';
+    s.style.transform = '';
+    setTimeout(() => (s.style.transition = ''), 200);
+  }, { passive: true });
+}
 // toggle 不會冒泡，用捕獲記住標籤管理區的收合狀態，重畫時才不會被重設成收合
 document.addEventListener('toggle', e => e.target.id === 'tagbox' && (tagsOpen = e.target.open), true);
 // iPhone 左滑返回：關掉彈出頁。左滑沒辦法中途攔住，風格還沒存就先補回紀錄再問
