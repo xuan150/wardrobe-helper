@@ -7,6 +7,7 @@ const esc = s =>
 const DEFAULTS = { repo: 'xuan150/wardrobe-data', model: 'gemini-3.8-flash' };
 let cfg = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('cfg') || '{}') };
 let store = null, db = L.emptyDb(), sha = null;
+let tagsOpen = false; // 風格分頁標籤管理區的收合狀態，重畫時保留，才不會編輯完就收起來
 
 const ui = {
   tab: 'wardrobe',
@@ -14,6 +15,7 @@ const ui = {
   b: { photos: [], note: '', chat: null }, // 該不該買
   month: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
   edit: null, // 編輯中的穿搭紀錄
+  itemTags: null, // 單品編輯頁正在挑的標籤（Set）
   s: null, // 討論中的風格
 };
 const TITLES = { wardrobe: '衣櫃', outfit: '幫我搭', buy: '該不該買', log: '穿搭紀錄', style: '風格' };
@@ -229,6 +231,33 @@ function picker(sel, act) {
   }</div></div>`;
 }
 
+// 表單裡只顯示「已選的」，每個右上角 ✕ 可移除；要加按「＋」開底部挑選器
+const selectedItems = (set, rmAct) =>
+  set.size
+    ? `<div class="strip">${[...set].map(byId).filter(Boolean).map(i => `<div class="thumb">${img(i.photo)}<button class="x" data-act="${rmAct}" data-id="${i.id}">✕</button><span>${esc(i.name)}</span></div>`).join('')}</div>`
+    : '<p class="hint">尚未加入單品。</p>';
+const selectedTagsHtml = set =>
+  set && set.size
+    ? `<div class="tagwrap">${[...set].map(t => `<button type="button" class="chip sel" data-act="untag" data-v="${esc(t)}">${esc(t)}<i class="x">✕</i></button>`).join('')}</div>`
+    : '<p class="hint">尚未選標籤。</p>';
+
+// 底部滑上來的挑選器：點選直接改 pick.set，再叫 pick.onChange 更新表單裡的「已選」區
+let pick = null;
+const tagsPickBody = () =>
+  `<input data-pick-search autocomplete="off" placeholder="搜尋標籤…">
+  <div class="tagwrap">${db.tags.map(t => `<button type="button" class="chip${pick.set.has(t) ? ' on' : ''}" data-act="pick-tag" data-v="${esc(t)}">${esc(t)}</button>`).join('')}<button type="button" class="chip" data-act="pick-new-tag">＋ 新增</button></div>`;
+function renderPick() {
+  const d = $('#pick');
+  d.innerHTML = `<div class="pick-bar"><h2>${esc(pick.title)}</h2><button class="bar-save" data-act="pick-done">完成</button></div>
+  <div class="pick-body">${pick.mode === 'tags' ? tagsPickBody() : picker(pick.set, 'pick-item')}</div>`;
+  hydrate(d);
+}
+function openPick(opts) {
+  pick = opts;
+  renderPick();
+  $('#pick').showModal();
+}
+
 const HELP = `<details class="help"><summary>怎麼拿到這兩把鑰匙？</summary>
 <p><b>Gemini API key</b>（免費，不用綁卡）</p>
 <ol><li>打開 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>，用個人 Google 帳號登入</li>
@@ -264,7 +293,8 @@ const VIEWS = {
     const o = ui.o;
     if (o.chat) return chatView(o.chat, 'outfit');
     return `<div class="pad">
-    <h3>已經決定要穿的（可以不選）</h3>${picker(o.picked, 'pick-o')}
+    <h3>已經決定要穿的（可以不選）</h3>${selectedItems(o.picked, 'unpick-o')}
+    <button class="btn block gap" data-act="pick-add-o">＋ 加入單品</button>
     <h3>季節</h3>${chips(L.SEASONS, o.season, 'season')}
     ${db.styles.length
       ? `<h3>風格</h3><select data-bind="o.styleId">${db.styles.map(s => `<option value="${s.id}"${s.id === o.styleId ? ' selected' : ''}>${esc(s.name)}${s.primary ? '（主要）' : ''}</option>`).join('')}</select>`
@@ -301,8 +331,8 @@ const VIEWS = {
 
   style() {
     return `<div class="pad stack">
-    <details class="panel"><summary>風格標籤（${db.tags.length}）</summary>
-      <p class="hint">單品的風格標籤都從這裡挑。點標籤可改名；改成已有的名稱＝合併，清空＝刪除。</p>
+    <details class="tagbox" id="tagbox"${tagsOpen ? ' open' : ''}><summary>風格標籤（${db.tags.length}）</summary>
+      <p class="hint">所有風格共用的標籤。點標籤可改名；改成已有的名稱＝合併，清空＝刪除。</p>
       <div class="tagwrap">${db.tags.map(t => `<button class="chip" data-act="tag-edit" data-v="${esc(t)}">${esc(t)}</button>`).join('')}<button class="chip" data-act="tag-add">＋ 新增</button></div>
     </details>
     ${db.styles.map(s => `<div class="style-card">
@@ -367,6 +397,7 @@ function render() {
 function openItem(id) {
   const it = byId(id);
   if (!it) return;
+  ui.itemTags = new Set(it.tags);
   const st = L.stats(db.outfits);
   const dates = [...(st.dates[id] || [])].sort().reverse();
   const pairs = Object.entries(st.pairs[id] || {}).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([p, n]) => [byId(p), n]).filter(([p]) => p);
@@ -377,7 +408,7 @@ function openItem(id) {
     <label>顏色<input name="color" value="${esc(it.color)}"></label>
     <label>材質<input name="material" value="${esc(it.material)}"></label>
     <fieldset><legend>季節</legend>${L.SEASONS.map(s => `<label class="chk"><input type="checkbox" name="seasons" value="${s}"${it.seasons.includes(s) ? ' checked' : ''}>${s}</label>`).join('')}</fieldset>
-    <fieldset><legend>風格標籤</legend><div class="tagwrap">${db.tags.map(t => `<button type="button" class="chip${it.tags.includes(t) ? ' on' : ''}" data-act="item-tag" data-v="${esc(t)}">${esc(t)}</button>`).join('')}<button type="button" class="chip" data-act="item-tag-new">＋ 新增</button></div></fieldset>
+    <fieldset><legend>風格標籤</legend><div id="itemtags">${selectedTagsHtml(ui.itemTags)}</div><button type="button" class="btn small gap" data-act="pick-add-tags">＋ 選標籤</button></fieldset>
     <label>備註<textarea name="note" placeholder="例如：偏大一號、怕皺">${esc(it.note)}</textarea></label>
     <button class="btn primary block">儲存修改</button>
   </form>
@@ -398,7 +429,8 @@ function openEditor() {
   const e = ui.edit;
   sheet(`${e.date} 的穿搭`, `<label class="btn block">${ic('camera')}${e.photo || e.newPhoto ? '換一張' : '拍／選'}穿搭照（可以不拍）<input type="file" accept="image/*" hidden data-change="ootd-photo"></label>
   ${e.newPhoto ? `<img class="hero" src="${e.newPhoto.url}" alt="">` : e.photo ? img(e.photo, 'hero') : ''}
-  <h3>穿了哪些單品</h3>${picker(e.sel, 'pick-edit')}
+  <h3>穿了哪些單品</h3>${selectedItems(e.sel, 'unpick-edit')}
+  <button class="btn block gap" data-act="pick-add-edit">＋ 加入單品</button>
   <h3>備註</h3><textarea data-bind="edit.note" placeholder="場合、心得…">${esc(e.note)}</textarea>
   <button class="btn primary block gap" data-act="save-outfit">儲存</button>`);
 }
@@ -484,18 +516,30 @@ const ACT = {
     box.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === el));
     box.querySelectorAll('.card').forEach(c => (c.hidden = el.dataset.v !== '全部' && c.dataset.cat !== el.dataset.v));
   },
-  'pick-o': el => toggle(ui.o.picked, el),
-  'pick-edit': el => toggle(ui.edit.sel, el),
-  'item-tag': el => el.classList.toggle('on'), // 存檔時從 .chip.on 讀，不重畫以免丟掉表單其他欄位
-  async 'item-tag-new'(el) {
+  // 挑選器裡點選／移除；pick.onChange 負責更新開在底下那張表單的「已選」區
+  'pick-item'(el) { toggle(pick.set, el); pick.onChange(); },
+  'pick-tag'(el) {
+    const t = el.dataset.v;
+    pick.set.has(t) ? pick.set.delete(t) : pick.set.add(t);
+    el.classList.toggle('on', pick.set.has(t));
+    pick.onChange();
+  },
+  async 'pick-new-tag'() {
     if (!(await ask('新增標籤', { ok: '新增', value: '' }))) return;
     const name = $('#ask [name=v]').value.trim();
     if (!name) return;
-    const wrap = el.parentElement;
-    const chip = [...wrap.querySelectorAll('[data-act="item-tag"]')].find(c => c.dataset.v === name);
-    if (chip) return chip.classList.add('on');
-    el.insertAdjacentHTML('beforebegin', `<button type="button" class="chip on" data-act="item-tag" data-v="${esc(name)}">${esc(name)}</button>`);
+    if (!db.tags.includes(name)) db.tags.push(name);
+    pick.set.add(name);
+    renderPick();
+    pick.onChange();
   },
+  'pick-done': () => $('#pick').close(),
+  'pick-add-o': () => openPick({ title: '加入單品', mode: 'items', set: ui.o.picked, onChange: render }),
+  'pick-add-edit': () => openPick({ title: '加入單品', mode: 'items', set: ui.edit.sel, onChange: openEditor }),
+  'pick-add-tags': () => openPick({ title: '選風格標籤', mode: 'tags', set: ui.itemTags, onChange: () => ($('#itemtags').innerHTML = selectedTagsHtml(ui.itemTags)) }),
+  'unpick-o'(el) { ui.o.picked.delete(el.dataset.id); render(); },
+  'unpick-edit'(el) { ui.edit.sel.delete(el.dataset.id); openEditor(); },
+  'untag'(el) { ui.itemTags.delete(el.dataset.v); $('#itemtags').innerHTML = selectedTagsHtml(ui.itemTags); },
   async 'tag-add'() {
     if (!(await ask('新增標籤', { ok: '新增', value: '' }))) return;
     const name = $('#ask [name=v]').value.trim();
@@ -714,7 +758,9 @@ const CHANGE = {
       await save(`更換 ${it.name} 的照片`);
       return true;
     });
-    if (ok) openItem(it.id);
+    if (!ok) return;
+    const h = $('#sheet .hero-wrap .hero, #sheet .hero-wrap .nophoto'); // 只換大圖，保留表單裡未存的編輯
+    if (h) h.outerHTML = `<img class="hero" src="${esc(await photoUrl(it.photo))}" alt="">`;
     render();
   },
   async 'style-imgs'(files) {
@@ -739,8 +785,8 @@ const FORM = {
   },
   async item(form) {
     const it = byId(form.dataset.id), f = new FormData(form);
-    const tags = [...form.querySelectorAll('.chip.on[data-act="item-tag"]')].map(c => c.dataset.v);
-    tags.forEach(t => db.tags.includes(t) || db.tags.push(t)); // 現場新增的標籤一併進清單
+    const tags = [...ui.itemTags];
+    tags.forEach(t => db.tags.includes(t) || db.tags.push(t)); // 挑選器裡現場新增的標籤一併進清單
     Object.assign(it, {
       name: f.get('name').trim() || it.name,
       category: f.get('category'),
@@ -812,6 +858,11 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('input', e => {
   if (e.target.matches('.dock textarea')) grow(e.target);
+  if (e.target.matches('[data-pick-search]')) {
+    const q = e.target.value.trim();
+    $('#pick').querySelectorAll('.chip[data-act="pick-tag"]').forEach(c => (c.hidden = !!q && !c.dataset.v.includes(q)));
+    return;
+  }
   const b = e.target.dataset.bind;
   if (!b) return;
   const [o, k] = b.split('.');
@@ -823,6 +874,10 @@ document.addEventListener('submit', e => {
   FORM[e.target.dataset.form]?.(e.target);
 });
 $('#toast').addEventListener('click', e => (e.currentTarget.hidden = true));
+// 挑選器：點視窗外（backdrop）就關起來
+$('#pick').addEventListener('click', e => e.target === e.currentTarget && e.currentTarget.close());
+// toggle 不會冒泡，用捕獲記住標籤管理區的收合狀態，重畫時才不會被重設成收合
+document.addEventListener('toggle', e => e.target.id === 'tagbox' && (tagsOpen = e.target.open), true);
 // iPhone 左滑返回：關掉彈出頁。左滑沒辦法中途攔住，風格還沒存就先補回紀錄再問
 addEventListener('popstate', async () => {
   if ($('#sheet').hidden) return;
