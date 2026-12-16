@@ -34,6 +34,7 @@ const ICONS = {
   right: '<path d="m9.5 6 6 6-6 6"/>',
   refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.8 4.5v4.2h-4.2"/>',
   down: '<path d="m7 10 5 5 5-5"/>',
+  close: '<path d="M7 7 17 17M17 7 7 17"/>',
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 const TABS = [['wardrobe', 'hanger', '衣櫃'], ['outfit', 'wand', '幫我搭'], ['buy', 'bag', '該買嗎'], ['log', 'calendar', '紀錄'], ['style', 'palette', '風格']];
@@ -240,24 +241,27 @@ const selectedItems = (set, rmAct) =>
     : '<p class="hint">尚未加入單品。</p>';
 const selectedTagsHtml = set =>
   set && set.size
-    ? `<div class="tagwrap">${[...set].map(t => `<button type="button" class="chip sel" data-act="untag" data-v="${esc(t)}">${esc(t)}<i class="x">✕</i></button>`).join('')}</div>`
+    ? `<div class="tagwrap">${[...set].map(t => `<button type="button" class="chip sel" data-act="untag" data-v="${esc(t)}">${esc(t)}<i class="x">${ic('close')}</i></button>`).join('')}</div>`
     : '<p class="hint">尚未選標籤。</p>';
 
 // 底部滑上來的挑選器：點選直接改 pick.set，再叫 pick.onChange 更新表單裡的「已選」區
 let pick = null;
 const tagsPickBody = () =>
   `<input data-pick-search autocomplete="off" placeholder="搜尋標籤…">
-  <div class="tagwrap">${db.tags.map(t => `<button type="button" class="chip${pick.set.has(t) ? ' on' : ''}" data-act="pick-tag" data-v="${esc(t)}">${esc(t)}</button>`).join('')}<button type="button" class="chip" data-act="pick-new-tag">＋ 新增</button></div>`;
+  <div class="tagwrap">${db.tags.map(t => `<button type="button" class="chip${pick.set.has(t) ? ' on' : ''}" data-act="pick-tag" data-v="${esc(t)}">${esc(t)}</button>`).join('')}<button type="button" class="chip add" data-act="pick-new-tag" aria-label="新增標籤">＋</button></div>`;
 function renderPick() {
-  $('#pick .pick-sheet').innerHTML = `<div class="pick-bar"><h2>${esc(pick.title)}</h2><button class="icon-btn" data-act="pick-done" aria-label="完成">${ic('down')}</button></div>
-  <div class="pick-body">${pick.mode === 'tags' ? tagsPickBody() : picker(pick.set, 'pick-item')}</div>`;
+  $('#pick .pick-sheet').innerHTML = `<div class="pick-body">${pick.mode === 'tags' ? tagsPickBody() : picker(pick.set, 'pick-item')}</div>`;
   hydrate($('#pick'));
 }
 function openPick(opts) {
   pick = opts;
   renderPick();
   $('#pick').hidden = false;
-  $('.pick-sheet', $('#pick')).animate([{ transform: 'translateY(100%)' }, { transform: 'none' }], { duration: 300, easing: 'cubic-bezier(.2,.9,.3,1)' });
+  $('.pick-sheet', $('#pick')).animate([
+    { transform: 'translateY(100%)', easing: 'cubic-bezier(.2,.9,.3,1)' },
+    { transform: 'translateY(-10px)', offset: .72, easing: 'cubic-bezier(.3,0,.5,1)' },
+    { transform: 'none' },
+  ], { duration: 440 }); // 衝過頭 10px 再落回＝彈跳感；.pick-sheet 底部有緩衝不會露背景
 }
 function closePick() {
   const p = $('#pick');
@@ -415,7 +419,7 @@ function openItem(id) {
     <label>顏色<input name="color" value="${esc(it.color)}"></label>
     <label>材質<input name="material" value="${esc(it.material)}"></label>
     <fieldset><legend>季節</legend>${L.SEASONS.map(s => `<label class="chk"><input type="checkbox" name="seasons" value="${s}"${it.seasons.includes(s) ? ' checked' : ''}>${s}</label>`).join('')}</fieldset>
-    <fieldset><legend>風格標籤</legend><div id="itemtags">${selectedTagsHtml(ui.itemTags)}</div><button type="button" class="btn small gap" data-act="pick-add-tags">＋ 選標籤</button></fieldset>
+    <fieldset><legend>風格標籤</legend><div id="itemtags">${selectedTagsHtml(ui.itemTags)}</div><button type="button" class="btn small gap" data-act="pick-add-tags" aria-label="選標籤">＋</button></fieldset>
     <label>備註<textarea name="note" placeholder="例如：偏大一號、怕皺">${esc(it.note)}</textarea></label>
     <button class="btn primary block">儲存修改</button>
   </form>
@@ -435,7 +439,7 @@ function openDay(date) {
 function openEditor() {
   const e = ui.edit;
   sheet(`${e.date} 的穿搭`, `<label class="btn block">${ic('camera')}${e.photo || e.newPhoto ? '換一張' : '拍／選'}穿搭照（可以不拍）<input type="file" accept="image/*" hidden data-change="ootd-photo"></label>
-  ${e.newPhoto ? `<img class="hero" src="${e.newPhoto.url}" alt="">` : e.photo ? img(e.photo, 'hero') : ''}
+  ${e.newPhoto ? `<img class="hero gap" src="${e.newPhoto.url}" alt="">` : e.photo ? img(e.photo, 'hero gap') : ''}
   <h3>穿了哪些單品</h3>${selectedItems(e.sel, 'unpick-edit')}
   <button class="btn block gap" data-act="pick-add-edit">＋ 加入單品</button>
   <h3>備註</h3><textarea data-bind="edit.note" placeholder="場合、心得…">${esc(e.note)}</textarea>
@@ -540,7 +544,6 @@ const ACT = {
     renderPick();
     pick.onChange();
   },
-  'pick-done': () => closePick(),
   'pick-add-o': () => openPick({ title: '加入單品', mode: 'items', set: ui.o.picked, onChange: render }),
   'pick-add-edit': () => openPick({ title: '加入單品', mode: 'items', set: ui.edit.sel, onChange: openEditor }),
   'pick-add-tags': () => openPick({ title: '選風格標籤', mode: 'tags', set: ui.itemTags, onChange: () => ($('#itemtags').innerHTML = selectedTagsHtml(ui.itemTags)) }),
@@ -888,8 +891,8 @@ $('#pick').addEventListener('click', e => e.target.id === 'pick' && closePick())
   let sy = null;
   s.addEventListener('touchstart', e => {
     const body = s.querySelector('.pick-body');
-    // 抓柄／標題列隨時可拖；清單區只有捲到頂才接管，免得跟捲動打架
-    sy = e.target.closest('.pick-bar') || !body || body.scrollTop <= 0 ? e.touches[0].clientY : null;
+    // 清單捲到頂才接管下拖，免得跟捲動打架（抓柄在最上方，碰到時 scrollTop 為 0）
+    sy = !body || body.scrollTop <= 0 ? e.touches[0].clientY : null;
   }, { passive: true });
   s.addEventListener('touchmove', e => {
     if (sy === null) return;
