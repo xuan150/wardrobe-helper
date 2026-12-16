@@ -344,7 +344,7 @@ const VIEWS = {
     return `<div class="pad stack">
     <details class="tagbox" id="tagbox"${tagsOpen ? ' open' : ''}><summary>風格標籤（${db.tags.length}）</summary>
       <p class="hint">所有風格共用的標籤。點標籤可改名；改成已有的名稱＝合併，清空＝刪除。</p>
-      <div class="tagwrap">${db.tags.map(t => `<button class="chip" data-act="tag-edit" data-v="${esc(t)}">${esc(t)}</button>`).join('')}<button class="chip" data-act="tag-add">＋ 新增</button></div>
+      <div class="tagwrap">${db.tags.map(t => `<button class="chip" data-act="tag-edit" data-v="${esc(t)}">${esc(t)}</button>`).join('')}<button class="chip add" data-act="tag-add">＋ 新增</button></div>
     </details>
     ${db.styles.map(s => `<div class="style-card">
       <div class="row between"><b>${esc(s.name)}</b>${s.primary ? '<span class="badge">主要</span>' : `<button class="btn small" data-act="style-primary" data-id="${s.id}">設為主要</button>`}</div>
