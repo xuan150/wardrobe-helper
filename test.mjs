@@ -20,6 +20,16 @@ const items = [
 assert.deepEqual(L.validIds(['#a1b2', 'c3d4', 'zzzz', 'a1b2', ' e5f6 '], items), ['a1b2', 'c3d4', 'e5f6']);
 assert.deepEqual(L.validIds(undefined, items), []);
 
+// 標籤改名／合併／刪除
+assert.deepEqual(L.remapTag(['仙氣', '甜美'], '仙氣', '仙女風'), ['仙女風', '甜美']); // 改名
+assert.deepEqual(L.remapTag(['仙氣', '甜美'], '仙氣', '甜美'), ['甜美']); // 合併去重
+assert.deepEqual(L.remapTag(['仙氣', '甜美'], '仙氣', ''), ['甜美']); // 刪除
+assert.deepEqual(L.remapTag(['仙氣'], '沒這個', '別的'), ['仙氣']); // 不相干不動
+assert.deepEqual(L.remapTag(undefined, 'a', 'b'), []);
+// 只留清單裡有的標籤，去空白、去重
+assert.deepEqual(L.pickTags([' 仙氣 ', '沒收錄', '仙氣', '甜美'], ['仙氣', '甜美']), ['仙氣', '甜美']);
+assert.deepEqual(L.pickTags(undefined, ['仙氣']), []);
+
 const outfits = [
   { date: '2026-12-10', itemIds: ['a1b2', 'c3d4', 'e5f6'] },
   { date: '2026-12-01', itemIds: ['a1b2', 'c3d4'] },

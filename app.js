@@ -112,6 +112,7 @@ async function connect() {
   const r = await s.readJson('data.json');
   store = s;
   db = { ...L.emptyDb(), ...(r?.data || {}) };
+  if (!r?.data?.tags) db.tags = [...new Set(db.items.flatMap(i => i.tags || []))]; // 舊資料：把既有單品標籤收成集中清單
   sha = r?.sha || null;
   ui.o.styleId = (db.styles.find(x => x.primary) || db.styles[0])?.id || '';
 }
@@ -300,6 +301,10 @@ const VIEWS = {
 
   style() {
     return `<div class="pad stack">
+    <details class="panel"><summary>風格標籤（${db.tags.length}）</summary>
+      <p class="hint">單品的風格標籤都從這裡挑。點標籤可改名；改成已有的名稱＝合併，清空＝刪除。</p>
+      <div class="tagwrap">${db.tags.map(t => `<button class="chip" data-act="tag-edit" data-v="${esc(t)}">${esc(t)}</button>`).join('')}<button class="chip" data-act="tag-add">＋ 新增</button></div>
+    </details>
     ${db.styles.map(s => `<div class="style-card">
       <div class="row between"><b>${esc(s.name)}</b>${s.primary ? '<span class="badge">主要</span>' : `<button class="btn small" data-act="style-primary" data-id="${s.id}">設為主要</button>`}</div>
       ${s.refs?.length ? `<div class="strip">${s.refs.map(p => img(p)).join('')}</div>` : ''}
@@ -365,14 +370,14 @@ function openItem(id) {
   const st = L.stats(db.outfits);
   const dates = [...(st.dates[id] || [])].sort().reverse();
   const pairs = Object.entries(st.pairs[id] || {}).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([p, n]) => [byId(p), n]).filter(([p]) => p);
-  sheet(esc(it.name), `${img(it.photo, 'hero')}
+  sheet(esc(it.name), `<div class="hero-wrap">${img(it.photo, 'hero')}<label class="icon-btn hero-cam" aria-label="換照片">${ic('camera')}<input type="file" accept="image/*" hidden data-change="item-photo" data-id="${id}"></label></div>
   <form data-form="item" data-id="${id}" class="stack">
     <label>名稱<input name="name" value="${esc(it.name)}"></label>
     <label>類別<select name="category">${L.CATS.map(c => `<option${c === it.category ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
     <label>顏色<input name="color" value="${esc(it.color)}"></label>
     <label>材質<input name="material" value="${esc(it.material)}"></label>
     <fieldset><legend>季節</legend>${L.SEASONS.map(s => `<label class="chk"><input type="checkbox" name="seasons" value="${s}"${it.seasons.includes(s) ? ' checked' : ''}>${s}</label>`).join('')}</fieldset>
-    <label>風格關鍵字（用頓號分隔）<input name="tags" value="${esc(it.tags.join('、'))}"></label>
+    <fieldset><legend>風格標籤</legend><div class="tagwrap">${db.tags.map(t => `<button type="button" class="chip${it.tags.includes(t) ? ' on' : ''}" data-act="item-tag" data-v="${esc(t)}">${esc(t)}</button>`).join('')}<button type="button" class="chip" data-act="item-tag-new">＋ 新增</button></div></fieldset>
     <label>備註<textarea name="note" placeholder="例如：偏大一號、怕皺">${esc(it.note)}</textarea></label>
     <button class="btn primary block">儲存修改</button>
   </form>
@@ -425,15 +430,25 @@ async function addPhotos(photos) {
   for (let i = 0; i < photos.length; i += 6) {
     busyLabel(`AI 辨識中（${i + 1}/${photos.length}）…`);
     const batch = photos.slice(i, i + 6);
-    const parts = batch.flatMap((p, k) => [{ text: `第 ${k + 1} 張：` }, L.imagePart(p.b64)]);
+    const tagList = db.tags.length ? db.tags.join('、') : '（目前還沒有任何標籤）';
+    const parts = [{ text: `可用的風格標籤：${tagList}` }, ...batch.flatMap((p, k) => [{ text: `第 ${k + 1} 張：` }, L.imagePart(p.b64)])];
     const { result } = await ai(L.TAG_SYSTEM, [{ role: 'user', parts }], L.TAG_SCHEMA);
     batch.forEach((p, k) => tagged.push([p, result.items?.[k] || {}]));
   }
+
+  // AI 想用清單外的新標籤 → 讓使用者同意（全加或全不加，之後可在「風格」分頁刪）
+  const proposed = [...new Set(tagged.flatMap(([, t]) => t.newTags || []).map(s => String(s).trim()).filter(Boolean))].filter(t => !db.tags.includes(t));
+  const approved = new Set();
+  if (proposed.length && (await ask(`AI 想新增這些風格標籤「${proposed.join('、')}」，要一起加入嗎？（之後可在「風格」分頁刪）`, { ok: '加入' }))) {
+    proposed.forEach(t => (db.tags.push(t), approved.add(t)));
+  }
+
   busyLabel('上傳中…');
   const taken = new Set(db.items.map(i => i.id));
   for (const [p, t] of tagged) {
     const id = L.shortId(taken);
     taken.add(id);
+    const tags = L.pickTags([...(t.tags || []), ...(t.newTags || [])], db.tags); // 沒同意的新標籤不在 db.tags 裡，自然被擋掉
     db.items.push({
       id,
       photo: await upload(p),
@@ -442,7 +457,7 @@ async function addPhotos(photos) {
       color: t.color || '',
       material: t.material || '',
       seasons: (t.seasons || []).filter(s => L.SEASONS.includes(s)),
-      tags: t.tags || [],
+      tags,
       note: '',
       createdAt: L.ymd(new Date()),
     });
@@ -471,6 +486,35 @@ const ACT = {
   },
   'pick-o': el => toggle(ui.o.picked, el),
   'pick-edit': el => toggle(ui.edit.sel, el),
+  'item-tag': el => el.classList.toggle('on'), // 存檔時從 .chip.on 讀，不重畫以免丟掉表單其他欄位
+  async 'item-tag-new'(el) {
+    if (!(await ask('新增標籤', { ok: '新增', value: '' }))) return;
+    const name = $('#ask [name=v]').value.trim();
+    if (!name) return;
+    const wrap = el.parentElement;
+    const chip = [...wrap.querySelectorAll('[data-act="item-tag"]')].find(c => c.dataset.v === name);
+    if (chip) return chip.classList.add('on');
+    el.insertAdjacentHTML('beforebegin', `<button type="button" class="chip on" data-act="item-tag" data-v="${esc(name)}">${esc(name)}</button>`);
+  },
+  async 'tag-add'() {
+    if (!(await ask('新增標籤', { ok: '新增', value: '' }))) return;
+    const name = $('#ask [name=v]').value.trim();
+    if (!name || db.tags.includes(name)) return;
+    db.tags.push(name);
+    await busy('儲存中…', () => save(`新增標籤：${name}`));
+    render();
+  },
+  async 'tag-edit'(el) {
+    const old = el.dataset.v;
+    if (!(await ask('改名；改成已有的名稱＝合併，清空＝刪除', { ok: '儲存', value: old }))) return;
+    const name = $('#ask [name=v]').value.trim();
+    if (name === old) return;
+    db.tags = db.tags.filter(t => t !== old);
+    if (name && !db.tags.includes(name)) db.tags.push(name);
+    db.items.forEach(i => (i.tags = L.remapTag(i.tags, old, name)));
+    await busy('儲存中…', () => save(name ? `標籤改名：${old}→${name}` : `刪除標籤：${old}`));
+    render();
+  },
   season(el) {
     ui.o.season = el.dataset.v;
     el.parentElement.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === el));
@@ -663,6 +707,16 @@ const CHANGE = {
     await busy('處理照片…', async () => (ui.edit.newPhoto = await compress(files[0], 1000)));
     openEditor();
   },
+  async 'item-photo'(files, el) {
+    const it = byId(el.dataset.id);
+    const ok = await busy('更換照片…', async () => {
+      it.photo = await upload(await compress(files[0]));
+      await save(`更換 ${it.name} 的照片`);
+      return true;
+    });
+    if (ok) openItem(it.id);
+    render();
+  },
   async 'style-imgs'(files) {
     await busy('處理照片…', () => compressAll(files, p => ui.s.pending.push(p)));
     openStyleChat();
@@ -685,13 +739,15 @@ const FORM = {
   },
   async item(form) {
     const it = byId(form.dataset.id), f = new FormData(form);
+    const tags = [...form.querySelectorAll('.chip.on[data-act="item-tag"]')].map(c => c.dataset.v);
+    tags.forEach(t => db.tags.includes(t) || db.tags.push(t)); // 現場新增的標籤一併進清單
     Object.assign(it, {
       name: f.get('name').trim() || it.name,
       category: f.get('category'),
       color: f.get('color').trim(),
       material: f.get('material').trim(),
       seasons: f.getAll('seasons'),
-      tags: f.get('tags').split(/[、,，\s]+/).filter(Boolean),
+      tags,
       note: f.get('note').trim(),
     });
     await busy('儲存中…', async () => {
@@ -750,8 +806,9 @@ document.addEventListener('change', e => {
   const name = e.target.dataset.change;
   if (!name) return;
   const files = [...e.target.files];
-  e.target.value = ''; // 同一張可以再選一次
-  if (files.length) CHANGE[name](files);
+  const el = e.target;
+  el.value = ''; // 同一張可以再選一次
+  if (files.length) CHANGE[name](files, el);
 });
 document.addEventListener('input', e => {
   if (e.target.matches('.dock textarea')) grow(e.target);

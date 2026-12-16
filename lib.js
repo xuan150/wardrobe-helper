@@ -2,7 +2,7 @@
 
 export const CATS = ['上衣', '下身', '外套', '連身', '鞋子', '包包', '配件'];
 export const SEASONS = ['春', '夏', '秋', '冬'];
-export const emptyDb = () => ({ items: [], styles: [], outfits: [] });
+export const emptyDb = () => ({ items: [], styles: [], outfits: [], tags: [] });
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
@@ -42,6 +42,14 @@ export function validIds(ids, items) {
   const have = new Set(items.map(i => i.id));
   return [...new Set((ids || []).map(x => String(x).replace(/^#/, '').trim()))].filter(id => have.has(id));
 }
+
+// 單品標籤改名／合併（to 是別的既有標籤就合併、去重）／刪除（to 留空）
+export const remapTag = (tags, from, to) =>
+  [...new Set((tags || []).flatMap(t => (t === from ? (to ? [to] : []) : [t])))];
+
+// 只留清單（vocab）裡真的有的標籤，去空白、去重；AI 亂給或沒同意的新標籤會被擋掉
+export const pickTags = (tags, vocab) =>
+  [...new Set((tags || []).map(t => String(t).trim()).filter(t => vocab.includes(t)))];
 
 // 每件穿過幾次、跟誰一起穿過幾次、哪些日子穿過
 export function stats(outfits) {
@@ -195,7 +203,7 @@ function parseReply(j) {
 // ---------- AI 提示詞 ----------
 
 export const TAG_SYSTEM =
-  '你是服裝整理師。使用者會依序給你幾張單品照片，每張是一件衣物或配件。請依照片順序每張回傳一筆資料，筆數必須和照片數一樣。全部用繁體中文。';
+  '你是服裝整理師。使用者會依序給你幾張單品照片，每張是一件衣物或配件。請依照片順序每張回傳一筆資料，筆數必須和照片數一樣。風格標籤（tags）只能從訊息開頭「可用的風格標籤」清單裡挑最貼切的；清單裡真的沒有合適的，才把你想新增的放進 newTags（簡短、通用，不要和現有標籤語意重複，寧缺勿濫），沒有就留空。全部用繁體中文。';
 export const TAG_SCHEMA = {
   type: 'object',
   properties: {
@@ -209,9 +217,10 @@ export const TAG_SCHEMA = {
           color: { type: 'string' },
           material: { type: 'string' },
           seasons: { type: 'array', items: { type: 'string', enum: SEASONS }, description: '適合穿的季節' },
-          tags: { type: 'array', items: { type: 'string' }, description: '2~4 個風格關鍵字' },
+          tags: { type: 'array', items: { type: 'string' }, description: '從「可用的風格標籤」清單裡挑 1~4 個最貼切的，只能用清單裡有的' },
+          newTags: { type: 'array', items: { type: 'string' }, description: '清單裡真的沒有貼切的時候才在這裡提議新標籤，沒有就留空陣列' },
         },
-        required: ['category', 'name', 'color', 'material', 'seasons', 'tags'],
+        required: ['category', 'name', 'color', 'material', 'seasons', 'tags', 'newTags'],
       },
     },
   },
