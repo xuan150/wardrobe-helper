@@ -411,6 +411,9 @@ function openItem(id) {
   ui.itemTags = new Set(it.tags);
   const st = L.stats(db.outfits);
   const dates = [...(st.dates[id] || [])].sort().reverse();
+  const covers = {};
+  for (const o of db.outfits) if (o.itemIds.includes(id)) covers[o.date] ||= o.photo || it.photo;
+  const wornDates = Object.keys(covers).sort().reverse();
   const pairs = Object.entries(st.pairs[id] || {}).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([p, n]) => [byId(p), n]).filter(([p]) => p);
   sheet(esc(it.name), `<div class="hero-wrap">${img(it.photo, 'hero')}<label class="icon-btn hero-cam" aria-label="換照片">${ic('camera')}<input type="file" accept="image/*" hidden data-change="item-photo" data-id="${id}"></label></div>
   <form data-form="item" data-id="${id}" class="stack">
@@ -424,8 +427,8 @@ function openItem(id) {
     <button class="btn primary block">儲存修改</button>
   </form>
   <h3>穿過 ${dates.length} 次</h3>
-  ${dates.length ? `<p class="hint">${dates.slice(0, 8).join('、')}${dates.length > 8 ? '…' : ''}</p>` : '<p class="hint">還沒有紀錄。</p>'}
-  ${pairs.length ? `<h3>常一起搭</h3><div class="strip">${pairs.map(([p, n]) => `<button class="thumb" data-act="item" data-id="${p.id}">${img(p.photo)}<span>${esc(p.name)} ×${n}</span></button>`).join('')}</div>` : ''}
+  ${wornDates.length ? `<div class="strip">${wornDates.map(d => `<button class="thumb" data-act="day" data-d="${d}">${img(covers[d])}<span>${d.slice(5)}</span></button>`).join('')}</div>` : '<p class="hint">還沒有紀錄。</p>'}
+  ${pairs.length ? `<h3>常一起搭</h3><div class="strip strip-sm">${pairs.map(([p, n]) => `<button class="thumb" data-act="item" data-id="${p.id}">${img(p.photo)}<span>${esc(p.name)} ×${n}</span></button>`).join('')}</div>` : ''}
   <button class="btn danger block gap" data-act="del-item" data-id="${id}">刪除這件</button>`);
 }
 
