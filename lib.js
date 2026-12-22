@@ -43,6 +43,31 @@ export function validIds(ids, items) {
   return [...new Set((ids || []).map(x => String(x).replace(/^#/, '').trim()))].filter(id => have.has(id));
 }
 
+// 把 AI 回覆內文裡的 #id 拆成片段：{text} 是純文字，{id,name} 是一筆引用（前端渲染成可點名稱）。
+// AI 常在 #id 後面又寫一次名稱，吃掉那段重複。查無的 id 直接丟掉（只留後面文字），並收進 missing 讓 App 記 log。
+export function refSegments(text, items) {
+  const byId = id => items.find(i => i.id === id);
+  const segs = [], missing = [], re = /#([a-z0-9]{4})/gi;
+  let last = 0, plain = '', m;
+  while ((m = re.exec(text))) {
+    plain += text.slice(last, m.index);
+    last = re.lastIndex;
+    const it = byId(m[1]), after = text.slice(last), sp = after.match(/^\s*/)[0];
+    if (!it) {
+      missing.push(m[1]);
+      if (sp) last += 1; // 丟掉 #id 連同後面一個空白，避免和前面的空白疊成雙空白
+    } else {
+      if (after.slice(sp.length).startsWith(it.name)) last += sp.length + it.name.length; // 去掉緊接的重複名稱
+      if (plain) { segs.push({ text: plain }); plain = ''; }
+      segs.push({ id: it.id, name: it.name });
+    }
+    re.lastIndex = last; // 和調整過的指標對齊，避免 exec 從舊位置重掃
+  }
+  plain += text.slice(last);
+  if (plain) segs.push({ text: plain });
+  return { segs, missing };
+}
+
 // 單品標籤改名／合併（to 是別的既有標籤就合併、去重）／刪除（to 留空）
 export const remapTag = (tags, from, to) =>
   [...new Set((tags || []).flatMap(t => (t === from ? (to ? [to] : []) : [t])))];
@@ -246,6 +271,7 @@ export const STYLE_SCHEMA = {
 export const OUTFIT_SYSTEM = `你是使用者的私人造型師。根據對方的風格錨定和衣櫃，把已選的單品補成一整套穿搭。
 規則：只能從衣櫃清單裡挑，用 id 指定；一定要包含已選的單品；要符合季節和補充的情境；最近幾天穿過的組合盡量避開。
 衣櫃真的湊不齊時，在 reply 裡簡短說明缺什麼。
+reply 內文要提到某件衣櫃單品時，只用它的 #id 指稱即可（例如「外套搭 #a3f2」），不用再寫出名稱，系統會自動換成名稱；#id 只能用衣櫃清單裡真的有的。
 之後對方可能要求調整（例如換外套），每次都回傳調整後的完整一套。全部用繁體中文。`;
 export const OUTFIT_SCHEMA = {
   type: 'object',
@@ -258,6 +284,7 @@ export const OUTFIT_SCHEMA = {
 
 export const BUY_SYSTEM = `你是使用者的私人造型師兼理性購物顧問。對方在考慮買照片裡的單品。
 請根據風格錨定和現有衣櫃誠實評估：能跟衣櫃搭出幾套、符不符合風格（會不會把風格帶偏）、會不會跟現有單品重複、有沒有補到衣櫃的缺口。不要為了討好而建議買。
+reply 內文要提到某件衣櫃單品時，只用它的 #id 指稱即可（例如「可搭 #a3f2」），不用再寫出名稱，系統會自動換成名稱；#id 只能用衣櫃清單裡真的有的。
 之後對方可能追問，每次都回傳完整欄位。全部用繁體中文。`;
 export const BUY_SCHEMA = {
   type: 'object',

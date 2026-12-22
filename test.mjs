@@ -20,6 +20,20 @@ const items = [
 assert.deepEqual(L.validIds(['#a1b2', 'c3d4', 'zzzz', 'a1b2', ' e5f6 '], items), ['a1b2', 'c3d4', 'e5f6']);
 assert.deepEqual(L.validIds(undefined, items), []);
 
+// 內文 #id 拆片段：換成名稱、吃掉後面重複名稱、查無的丟掉並收進 missing
+{
+  const r = L.refSegments('可搭 #a1b2 白襯衫，或換 #c3d4，少了 #zzzz 米白外套。', items);
+  assert.deepEqual(r.segs, [
+    { text: '可搭 ' },
+    { id: 'a1b2', name: '白襯衫' },
+    { text: '，或換 ' },
+    { id: 'c3d4', name: '牛仔褲' },
+    { text: '，少了 米白外套。' },
+  ]);
+  assert.deepEqual(r.missing, ['zzzz']);
+  assert.deepEqual(L.refSegments('沒有任何代號的句子。', items), { segs: [{ text: '沒有任何代號的句子。' }], missing: [] });
+}
+
 // 標籤改名／合併／刪除
 assert.deepEqual(L.remapTag(['仙氣', '甜美'], '仙氣', '仙女風'), ['仙女風', '甜美']); // 改名
 assert.deepEqual(L.remapTag(['仙氣', '甜美'], '仙氣', '甜美'), ['甜美']); // 合併去重

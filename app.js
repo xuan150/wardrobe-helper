@@ -142,10 +142,13 @@ async function chatSend(chat, system, schema, parts) {
     throw e;
   }
 }
-const turnOf = (kind, r) =>
-  kind === 'outfit'
+const turnOf = (kind, r) => {
+  const { missing } = L.refSegments(r.reply, db.items);
+  if (missing.length) addLog('AI 引用了不存在的單品', missing.map(id => '#' + id).join('、'));
+  return kind === 'outfit'
     ? { text: r.reply, itemIds: L.validIds(r.itemIds, db.items) }
     : { text: r.reply, verdict: r.verdict, pairsWith: L.validIds(r.pairsWith, db.items), similar: L.validIds(r.similar, db.items) };
+};
 
 // ---------- 介面小工具 ----------
 
@@ -381,12 +384,17 @@ function chatView(chat, kind) {
 }
 const meBubble = t =>
   `<div class="bubble me">${t.imgs?.length ? `<div class="strip">${t.imgs.map(u => `<img src="${esc(u)}" alt="">`).join('')}</div>` : ''}${t.text ? `<p>${esc(t.text)}</p>` : ''}</div>`;
+// 內文裡的 #id 換成可點的單品名稱（點了跳到該單品），其餘純文字照常跳脫
+const replyHtml = text =>
+  L.refSegments(text, db.items).segs
+    .map(s => (s.id ? `<button class="ref" data-act="item" data-id="${s.id}">${esc(s.name)}</button>` : esc(s.text)))
+    .join('');
 function aiBubble(t, kind) {
   const strip = (ids, label) => (ids?.length ? `<h4>${label}</h4>${thumbs(ids)}` : '');
   return `<div class="bubble ai">
   ${t.verdict ? `<span class="verdict v${['建議買', '可以考慮', '不建議'].indexOf(t.verdict)}">${esc(t.verdict)}</span>` : ''}
   ${kind === 'outfit' ? strip(t.itemIds, '這一套') : ''}
-  <p>${esc(t.text)}</p>
+  <p>${replyHtml(t.text)}</p>
   ${kind === 'buy' ? strip(t.pairsWith, '能搭的單品') + strip(t.similar, '很像／重複的單品') : ''}</div>`;
 }
 
