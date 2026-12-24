@@ -57,7 +57,9 @@ export function refSegments(text, items) {
       missing.push(m[1]);
       if (sp) last += 1; // 丟掉 #id 連同後面一個空白，避免和前面的空白疊成雙空白
     } else {
-      if (after.slice(sp.length).startsWith(it.name)) last += sp.length + it.name.length; // 去掉緊接的重複名稱
+      const dup = after.slice(sp.length).startsWith(it.name); // 後面又重複寫了名稱
+      last += dup ? sp.length + it.name.length : after.match(/^[ \t]*/)[0].length; // 去掉重複名稱，或只吃掉 #id 後的空白
+      plain = plain.replace(/[ \t]+$/, ''); // #id 前的空白也去掉：中文句子不空格，間距交給藥丸樣式
       if (plain) { segs.push({ text: plain }); plain = ''; }
       segs.push({ id: it.id, name: it.name });
     }

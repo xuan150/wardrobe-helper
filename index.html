@@ -68,7 +68,7 @@ h3 { margin:22px 0 10px; font-size:16px; font-weight:400; }
 a { color:var(--ink); }
 
 .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:48px; padding:0 18px; border-radius:var(--rb); border:1.5px solid var(--line-m); background:var(--card); color:var(--ink); font:inherit; font-size:16px; box-shadow:var(--drop-s); cursor:pointer; transition:transform .15s; }
-.btn:active, .icon-btn:active, .chip:active, .card:active, .day:active, .thumb:active { transform:scale(.95); }
+.btn:active, .icon-btn:active, .chip:active, .card:active, .day:active, .thumb:active, .ref:active { transform:scale(.95); }
 .btn.primary { background:var(--accent); border:2px solid var(--line); box-shadow:var(--drop); }
 .btn.danger { color:var(--danger); }
 .btn.small { min-height:36px; padding:0 12px; font-size:14px; border-radius:12px; }
@@ -141,7 +141,10 @@ label.chk input { width:20px; height:20px; margin:0; accent-color:var(--line); }
 .bubble.me { align-self:flex-end; background:var(--accent); border-bottom-right-radius:8px; }
 .bubble.ai { align-self:flex-start; background:var(--card); border-bottom-left-radius:8px; }
 .bubble h4 { display:table; margin:6px 0 4px; font-size:14px; font-weight:400; text-decoration:underline 7px var(--hl); text-underline-offset:-3px; text-decoration-skip-ink:none; }
-.ref { padding:0; border:0; background:none; font:inherit; color:var(--ink); cursor:pointer; text-decoration:underline 6px var(--hl); text-underline-offset:-2px; text-decoration-skip-ink:none; }
+/* 可點單品：行內的靛藍字＋衣架 icon＋淡水藍底線，像超連結、能跟著內文正常換行，點了跳到單品頁 */
+.ref { color:#4154b8; cursor:pointer; }
+.ref .ic { width:13px; height:13px; stroke-width:2.3; vertical-align:-1px; margin-right:1px; }
+.ref span { text-decoration:underline 6px #bfe4f2; text-underline-offset:-3px; text-decoration-skip-ink:none; }
 .pre { white-space:pre-wrap; }
 .verdict { display:inline-block; padding:2px 12px; border-radius:11px; border:1.5px solid var(--line-m); margin-bottom:4px; }
 .v0 { background:#d9f3e6; color:#2f6b4f; } .v1 { background:#fbf3c4; color:#7a5c00; } .v2 { background:#fde0e8; color:#a8405c; }

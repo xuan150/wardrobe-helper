@@ -24,9 +24,9 @@ assert.deepEqual(L.validIds(undefined, items), []);
 {
   const r = L.refSegments('可搭 #a1b2 白襯衫，或換 #c3d4，少了 #zzzz 米白外套。', items);
   assert.deepEqual(r.segs, [
-    { text: '可搭 ' },
+    { text: '可搭' },
     { id: 'a1b2', name: '白襯衫' },
-    { text: '，或換 ' },
+    { text: '，或換' },
     { id: 'c3d4', name: '牛仔褲' },
     { text: '，少了 米白外套。' },
   ]);

@@ -387,7 +387,7 @@ const meBubble = t =>
 // 內文裡的 #id 換成可點的單品名稱（點了跳到該單品），其餘純文字照常跳脫
 const replyHtml = text =>
   L.refSegments(text, db.items).segs
-    .map(s => (s.id ? `<button class="ref" data-act="item" data-id="${s.id}">${esc(s.name)}</button>` : esc(s.text)))
+    .map(s => (s.id ? `<span class="ref" data-act="item" data-id="${s.id}">${ic('hanger')}<span>${esc(s.name)}</span></span>` : esc(s.text)))
     .join('');
 function aiBubble(t, kind) {
   const strip = (ids, label) => (ids?.length ? `<h4>${label}</h4>${thumbs(ids)}` : '');
