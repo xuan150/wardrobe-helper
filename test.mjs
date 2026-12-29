@@ -67,6 +67,19 @@ for (let i = 0; i < 200; i++) {
   assert(!taken.has(id));
   taken.add(id);
 }
+// habitsText：紀錄少不列「沒有紀錄」的單品；夠多才列；已刪除的單品不出現
+{
+  const o = (n, itemIds, note = '') => ({ date: `2026-01-${String(n).padStart(2, '0')}`, itemIds, note });
+  assert.match(L.habitsText([], items), /還沒有穿搭紀錄/);
+  const few = L.habitsText([o(1, ['a1b2', 'c3d4', 'gone'], '有點冷'), o(2, ['a1b2', 'c3d4'])], items);
+  assert.match(few, /只能當參考/);
+  assert.match(few, /最常一起穿：#a1b2 白襯衫＋#c3d4 牛仔褲（2 次）/);
+  assert.match(few, /2026-01-01：#a1b2 白襯衫、#c3d4 牛仔褲｜備註:有點冷/);
+  assert(!few.includes('沒有穿著紀錄') && !few.includes('gone'));
+  const many = L.habitsText(Array.from({ length: 10 }, (_, k) => o(k + 1, ['a1b2'])), items);
+  assert.match(many, /沒有穿著紀錄：#c3d4 牛仔褲、#e5f6 大衣/);
+  assert(!many.includes('只能當參考'));
+}
 // askAI：忙線重試、逾時、換備用模型、記下每次失敗（用假的 fetch）
 {
   const realFetch = globalThis.fetch;

@@ -101,6 +101,30 @@ export function recentText(outfits, items, today, days = 14) {
   return lines.length ? lines.join('\n') : '（最近沒有紀錄）';
 }
 
+// 給 AI 看的穿搭習慣：常穿、常一起穿、沒有紀錄的單品，加上最近的實際穿搭。
+// 紀錄太少時「沒有紀錄」幾乎是整個衣櫃，列出來只會誤導，所以滿 HABIT_MIN 筆才給。
+export const HABIT_MIN = 10;
+export function habitsText(outfits, items, recent = 20) {
+  if (!outfits.length) return '（還沒有穿搭紀錄，請以風格錨定為準）';
+  const have = new Map(items.map(i => [i.id, `#${i.id} ${i.name}`]));
+  const { count, pairs } = stats(outfits);
+  const top = (list, n) => list.filter(([, c]) => c > 1).sort((a, b) => b[1] - a[1]).slice(0, n).map(([t, c]) => `${t}（${c} 次）`).join('、');
+  const worn = top([...have].map(([id, t]) => [t, count[id] || 0]), 12);
+  const ids = [...have.keys()];
+  const together = top(ids.flatMap((a, k) => ids.slice(k + 1).map(b => [`${have.get(a)}＋${have.get(b)}`, pairs[a]?.[b] || 0])), 10);
+  const unworn = ids.filter(id => !count[id]).map(id => have.get(id)).join('、');
+  const enough = outfits.length >= HABIT_MIN;
+  const log = [...outfits].sort((a, b) => b.date.localeCompare(a.date)).slice(0, recent)
+    .map(o => `${o.date}：${o.itemIds.map(id => have.get(id)).filter(Boolean).join('、')}${o.note ? `｜備註:${o.note}` : ''}`);
+  return [
+    `共 ${outfits.length} 筆紀錄${enough ? '' : '（還很少，只能當參考，不足以斷定習慣）'}`,
+    worn && `最常穿：${worn}`,
+    together && `最常一起穿：${together}`,
+    enough && unworn && `沒有穿著紀錄：${unworn}`,
+    '最近的實際穿搭：', ...log,
+  ].filter(Boolean).join('\n');
+}
+
 // ---------- GitHub：私人 repo 當資料庫 ----------
 
 export class ConflictError extends Error {}
@@ -295,8 +319,15 @@ export const STYLE_SCHEMA = {
   required: ['reply', 'name', 'anchor'],
 };
 
+const PERSONAL = `個人化原則：
+- 先守住風格錨定（色彩、版型、避免的元素、搭配原則），再參考【穿搭習慣】裡對方實際怎麼搭：常用的組合、疊穿方式、配件數量、備註裡的體感。
+- 理由要具體指出依據的是哪一條風格原則或哪一筆紀錄，不要說套在誰身上都成立的話。
+- 紀錄少時以風格錨定為主，不要把一兩次穿搭說成習慣。沒有穿著紀錄不代表沒穿過，只能說「紀錄裡沒看到」。
+- 實際穿法和風格錨定有落差時，直接點出來。`;
+
 export const OUTFIT_SYSTEM = `你是使用者的私人造型師。根據對方的風格錨定和衣櫃，把已選的單品補成一整套穿搭。
-規則：只能從衣櫃清單裡挑，用 id 指定；一定要包含已選的單品；要符合季節和補充的情境；最近幾天穿過的組合盡量避開。
+規則：只能從衣櫃清單裡挑，用 id 指定；一定要包含已選的單品；要符合季節和補充的情境；搭法要像對方會穿的樣子，但不要整套照抄【最近穿過】的組合。
+${PERSONAL}
 衣櫃真的湊不齊時，在 reply 裡簡短說明缺什麼。
 reply 內文要提到某件衣櫃單品時，只用它的 #id 指稱即可（例如「外套搭 #a3f2」），不用再寫出名稱，系統會自動換成名稱；#id 只能用衣櫃清單裡真的有的。
 之後對方可能要求調整（例如換外套），每次都回傳調整後的完整一套。全部用繁體中文。`;
@@ -311,7 +342,8 @@ export const OUTFIT_SCHEMA = {
 };
 
 export const BUY_SYSTEM = `你是使用者的私人造型師兼理性購物顧問。對方在考慮買照片裡的單品。
-請根據風格錨定和現有衣櫃誠實評估：能跟衣櫃搭出幾套、符不符合風格（會不會把風格帶偏）、會不會跟現有單品重複、有沒有補到衣櫃的缺口。不要為了討好而建議買。
+請根據風格錨定和現有衣櫃誠實評估：能跟衣櫃搭出幾套、符不符合風格（會不會把風格帶偏）、會不會跟現有單品重複、有沒有補到衣櫃的缺口、照對方平常的穿法會不會真的常穿。給中肯、明確的結論，好壞都要講，不要為了討好而建議買。
+${PERSONAL}
 reply 內文要提到某件衣櫃單品時，只用它的 #id 指稱即可（例如「可搭 #a3f2」），不用再寫出名稱，系統會自動換成名稱；#id 只能用衣櫃清單裡真的有的。
 之後對方可能追問，每次都回傳完整欄位。全部用繁體中文。`;
 export const BUY_SCHEMA = {

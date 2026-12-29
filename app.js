@@ -125,18 +125,20 @@ async function connect() {
 
 // ---------- AI ----------
 
-const ai = (system, contents, schema, effort) =>
+const ai = (system, contents, schema, opts) =>
   L.askAI({
-    key: cfg.orKey, model: cfg.model, effort, system, contents, schema,
+    key: cfg.orKey, model: cfg.model, ...opts, system, contents, schema,
     log(e) {
       addLog(`AI ${e.model}`, `${e.status} ${e.msg}（${e.images} 張圖，${e.kb} KB）`);
       if (e.status !== 200) busyLabel('AI 忙線中，自動重試／換備用模型…');
     },
   });
-async function chatSend(chat, system, schema, parts) {
+// 幫我搭／該買嗎用這個模型（實測最會參考穿搭紀錄），其他功能用設定頁的模型；嫌慢就把 effort 改 'medium'
+const ADVISOR = { model: 'openai/gpt-6.2-sol', effort: 'high' };
+async function chatSend(chat, system, schema, parts, opts) {
   chat.contents.push({ role: 'user', parts });
   try {
-    const { result, content } = await ai(system, chat.contents, schema);
+    const { result, content } = await ai(system, chat.contents, schema, opts);
     chat.contents.push(content);
     return result;
   } catch (e) {
@@ -290,7 +292,7 @@ const setupForm = () => `<form data-form="setup" class="stack">
   <label>OpenRouter API key<input name="orKey" type="password" autocomplete="off" required value="${esc(cfg.orKey)}"></label>
   <label>GitHub token<input name="ghToken" type="password" autocomplete="off" required value="${esc(cfg.ghToken)}"></label>
   <label>資料 repo<input name="repo" required value="${esc(cfg.repo)}"></label>
-  <label>AI 模型<input name="model" required value="${esc(cfg.model)}"></label>
+  <label>AI 模型（辨識照片、風格對話）<input name="model" required value="${esc(cfg.model)}"></label>
   <button class="btn primary block">儲存並連線</button></form>`;
 
 // ---------- 畫面 ----------
@@ -491,7 +493,7 @@ async function addPhotos(photos) {
     const batch = photos.slice(i, i + 6);
     const parts = [{ text: `可用的風格標籤：${tagList}` }, ...batch.flatMap((p, k) => [{ text: `第 ${k + 1} 張：` }, L.imagePart(p.b64)])];
     try {
-      const { result } = await ai(L.TAG_SYSTEM, [{ role: 'user', parts }], L.TAG_SCHEMA, 'low');
+      const { result } = await ai(L.TAG_SYSTEM, [{ role: 'user', parts }], L.TAG_SCHEMA, { effort: 'low' });
       done[i] = batch.map((p, k) => [p, result.items?.[k] || {}]);
     } catch (e) {
       firstError ??= e;
@@ -622,6 +624,7 @@ const ACT = {
       const text = [
         `【風格錨定${style ? `：${style.name}` : ''}】`, style?.anchor || '（還沒設定風格，請以耐看、協調為原則）', '',
         '【衣櫃】', L.wardrobeText(db.items), '',
+        '【穿搭習慣】', L.habitsText(db.outfits, db.items), '',
         '【最近穿過】', L.recentText(db.outfits, db.items, new Date()), '',
         '【這次】', `季節：${o.season}`,
         `已選：${picked.length ? `\n${picked.map(L.itemLine).join('\n')}` : '沒有指定，請幫我挑一整套'}`,
@@ -630,7 +633,7 @@ const ACT = {
       const parts = [{ text }];
       for (const i of picked) parts.push({ text: `已選單品 #${i.id} 的照片：` }, L.imagePart(await photoB64(i.photo)));
       const chat = { contents: [], turns: [] };
-      const r = await chatSend(chat, L.OUTFIT_SYSTEM, L.OUTFIT_SCHEMA, parts);
+      const r = await chatSend(chat, L.OUTFIT_SYSTEM, L.OUTFIT_SCHEMA, parts, ADVISOR);
       chat.turns.push({ me: true, text: [o.season, picked.map(i => i.name).join('、') || '全部交給你', note].filter(Boolean).join('｜') }, turnOf('outfit', r));
       o.chat = chat;
     });
@@ -658,9 +661,9 @@ const ACT = {
     await busy('造型師評估中…', async () => {
       const b = ui.b, note = b.note.trim();
       const styles = db.styles.map(s => `【風格錨定：${s.name}${s.primary ? '（主要）' : ''}】\n${s.anchor}`).join('\n\n') || '（還沒設定風格）';
-      const text = `${styles}\n\n【衣櫃】\n${L.wardrobeText(db.items)}\n\n【考慮要買的單品】\n補充：${note || '無'}\n照片如下：`;
+      const text = `${styles}\n\n【衣櫃】\n${L.wardrobeText(db.items)}\n\n【穿搭習慣】\n${L.habitsText(db.outfits, db.items)}\n\n【考慮要買的單品】\n補充：${note || '無'}\n照片如下：`;
       const chat = { contents: [], turns: [] };
-      const r = await chatSend(chat, L.BUY_SYSTEM, L.BUY_SCHEMA, [{ text }, ...b.photos.map(p => L.imagePart(p.b64))]);
+      const r = await chatSend(chat, L.BUY_SYSTEM, L.BUY_SCHEMA, [{ text }, ...b.photos.map(p => L.imagePart(p.b64))], ADVISOR);
       chat.turns.push({ me: true, text: note || '這件值得買嗎？', imgs: b.photos.map(p => p.url) }, turnOf('buy', r));
       b.chat = chat;
     });
@@ -847,7 +850,7 @@ const FORM = {
     const kind = form.dataset.kind, chat = kind === 'outfit' ? ui.o.chat : ui.b.chat;
     const [system, schema] = kind === 'outfit' ? [L.OUTFIT_SYSTEM, L.OUTFIT_SCHEMA] : [L.BUY_SYSTEM, L.BUY_SCHEMA];
     await busy('思考中…', async () => {
-      const r = await chatSend(chat, system, schema, [{ text: q }]);
+      const r = await chatSend(chat, system, schema, [{ text: q }], ADVISOR);
       chat.turns.push({ me: true, text: q }, turnOf(kind, r));
     });
     render();
