@@ -1,4 +1,4 @@
-// 不碰畫面的部分：GitHub 存取、Gemini 呼叫、資料計算、AI 提示詞。test.mjs 直接測這個檔。
+// 不碰畫面的部分：GitHub 存取、OpenRouter 呼叫、資料計算、AI 提示詞。test.mjs 直接測這個檔。
 
 export const CATS = ['上衣', '下身', '外套', '連身', '鞋子', '包包', '配件'];
 export const SEASONS = ['春', '夏', '秋', '冬'];
@@ -153,77 +153,98 @@ export function githubStore(token, repo) {
   };
 }
 
-// ---------- Gemini ----------
+// ---------- OpenRouter ----------
 
-const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/models';
+const OPENROUTER = 'https://openrouter.ai/api/v1';
 
-export const imagePart = b64 => ({ inlineData: { mimeType: 'image/jpeg', data: b64 } });
+export const imagePart = b64 => ({ image: b64 });
 
-export async function checkGemini(key, model) {
-  const res = await fetch(`${GEMINI}/${encodeURIComponent(model)}?key=${encodeURIComponent(key)}`).catch(() => {
-    throw new Error('連不上 Gemini，請檢查網路');
-  });
-  if (res.ok) return;
-  const j = await res.json().catch(() => ({}));
-  throw new Error(res.status === 404 ? `找不到 AI 模型「${model}」` : `Gemini API key 有問題：${j.error?.message || res.status}`);
+export async function checkAI(key, model) {
+  const get = path =>
+    fetch(OPENROUTER + path, { headers: { Authorization: `Bearer ${key}` } }).catch(() => {
+      throw new Error('連不上 OpenRouter，請檢查網路');
+    });
+  const [k, m] = await Promise.all([get('/key'), get(`/models/${model}/endpoints`)]);
+  if (!k.ok) throw new Error(`OpenRouter API key 有問題：${(await k.json().catch(() => ({}))).error?.message || k.status}`);
+  if (!m.ok) throw new Error(m.status === 404 ? `找不到 AI 模型「${model}」` : `查不到 AI 模型（${m.status}），等一下再試`);
 }
 
-// 主要模型忙線或額度用完時依序改用（都在免費清單內、都能看圖）
-export const FALLBACK_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'];
-const BUSY = new Set([500, 502, 503, 504]);
+// 主要模型忙線、逾時或次數超過上限時依序改用（都能看圖）
+export const FALLBACK_MODELS = ['google/gemini-3.6-flash', 'google/gemini-3.5-flash-lite'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// contents 是整段對話（role: user / model）；回傳解析好的 JSON 和這輪 AI 的 content（接著聊時放回對話）。
-// 依序試：設定的模型 → 備用模型。伺服器忙（5xx）同一模型等一下再試一次；額度用完（429）或找不到模型（404）直接換下一個。
-// log 收到每次失敗（含幾張圖、請求多大），App 拿去寫錯誤紀錄。
-export async function askGemini({ key, model, system, contents, schema, log = () => {}, retryDelay = 2500 }) {
-  const body = JSON.stringify({
-    systemInstruction: { parts: [{ text: system }] },
-    contents,
-    generationConfig: { responseMimeType: 'application/json', responseJsonSchema: schema },
-  });
-  const info = { images: contents.flatMap(c => c.parts).filter(p => p.inlineData).length, kb: Math.round(body.length / 1024) };
+const toMessage = ({ role, parts }) => ({
+  role,
+  content: parts.map(p =>
+    p.image ? { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${p.image}` } } : { type: 'text', text: p.text }),
+});
+
+// 送一次請求；逾時當成 408。OpenRouter 有時會用 HTTP 200 包錯誤，所以狀態以內容裡的錯誤為準。
+async function post(key, body, timeout) {
+  let res, text;
+  try {
+    res = await fetch(`${OPENROUTER}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body,
+      signal: AbortSignal.timeout(timeout),
+    });
+    text = await res.text();
+  } catch (e) {
+    if (e.name === 'TimeoutError') return { status: 408, msg: `等了 ${timeout / 1000} 秒沒有回覆` };
+    throw new Error('連不上 AI，請檢查網路');
+  }
+  let j = {};
+  try { j = JSON.parse(text); } catch {}
+  const err = j.error || j.choices?.[0]?.error;
+  if (res.ok && !err) return { status: 200, j };
+  return { status: res.ok ? Number(err.code) || 502 : res.status, msg: err?.message || '' };
+}
+
+// contents 是整段對話（role: user / assistant）；回傳解析好的 JSON 和這輪 AI 的 content（接著聊時放回對話）。
+// 依序試：設定的模型 → 備用模型。伺服器忙（5xx）同一模型等一下再試一次；逾時（408）、次數上限（429）、找不到模型（404）直接換下一個。
+// effort 是思考程度，不給就用模型預設。log 收到每次失敗（含幾張圖、請求多大），App 拿去寫錯誤紀錄。
+export async function askAI({ key, model, effort, system, contents, schema, log = () => {}, retryDelay = 2500, timeout = 60000 }) {
+  const payload = {
+    messages: [{ role: 'system', content: system }, ...contents.map(toMessage)],
+    response_format: { type: 'json_schema', json_schema: { name: 'reply', strict: true, schema } },
+    provider: { require_parameters: true }, // 只用支援固定 JSON 格式的供應商
+    ...(effort && { reasoning: { effort } }),
+  };
+  const info = { images: contents.flatMap(c => c.parts).filter(p => p.image).length, kb: Math.round(JSON.stringify(payload).length / 1024) };
   let last;
   for (const m of [model, ...FALLBACK_MODELS.filter(x => x !== model)]) {
+    const body = JSON.stringify({ model: m, ...payload });
     for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await fetch(`${GEMINI}/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(key)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-      }).catch(() => null);
-      if (!res) throw new Error('連不上 AI，請檢查網路');
-      const j = await res.json().catch(() => ({}));
-      if (res.ok) {
+      const { j, ...r } = await post(key, body, timeout);
+      if (r.status === 200) {
         if (m !== model) log({ ...info, model: m, status: 200, msg: '主要模型忙線，改由這個備用模型回答' });
         return parseReply(j);
       }
-      last = { status: res.status, msg: j.error?.message || '' };
+      last = r;
       log({ ...info, model: m, ...last });
-      if (BUSY.has(res.status) && attempt === 0) {
+      if (last.status >= 500 && attempt === 0) {
         await sleep(retryDelay);
         continue;
       }
-      if (BUSY.has(res.status) || res.status === 429 || res.status === 404) break; // 換下一個模型
-      throw new Error(`AI 錯誤 ${res.status}：${last.msg}`);
+      if (last.status >= 500 || [404, 408, 429].includes(last.status)) break; // 換下一個模型
+      throw new Error(`AI 錯誤 ${last.status}：${last.msg}`);
     }
   }
   throw new Error(
     last.status === 429
-      ? 'AI 免費額度暫時用完了（每分鐘或每天有次數上限），等一下再試。'
+      ? 'AI 請求次數暫時超過上限，等一下再試。'
       : `AI 目前忙線（${last.status}），備用模型也試過了，過幾分鐘再試。`,
   );
 }
 
 function parseReply(j) {
-  const cand = j.candidates?.[0];
-  // 去掉思考內容和簽章：對話紀錄才能在主要／備用模型之間通用
-  const parts = (cand?.content?.parts || []).filter(p => !p.thought && p.text).map(({ thoughtSignature, ...p }) => p);
-  const text = parts.map(p => p.text).join('');
-  if (!text) throw new Error(`AI 沒有回覆（${cand?.finishReason || j.promptFeedback?.blockReason || '原因不明'}）`);
+  const c = j.choices?.[0], text = c?.message?.content;
+  if (!text) throw new Error(`AI 沒有回覆（${c?.finish_reason || '原因不明'}）`);
   try {
-    return { result: JSON.parse(text), content: { role: 'model', parts } };
+    return { result: JSON.parse(text), content: { role: 'assistant', parts: [{ text }] } };
   } catch {
-    throw new Error(`AI 回覆不完整（${cand?.finishReason || '格式錯誤'}），再送一次試試`);
+    throw new Error(`AI 回覆不完整（${c.finish_reason || '格式錯誤'}），再送一次試試`);
   }
 }
 
@@ -231,13 +252,16 @@ function parseReply(j) {
 
 export const TAG_SYSTEM =
   '你是服裝整理師。使用者會依序給你幾張單品照片，每張是一件衣物或配件。請依照片順序每張回傳一筆資料，筆數必須和照片數一樣。風格標籤（tags）只能從訊息開頭「可用的風格標籤」清單裡挑最貼切的；清單裡真的沒有合適的，才把你想新增的放進 newTags（簡短、通用，不要和現有標籤語意重複，寧缺勿濫），沒有就留空。全部用繁體中文。';
+// additionalProperties: false 是 GPT 等模型嚴格模式的必要條件
 export const TAG_SCHEMA = {
   type: 'object',
+  additionalProperties: false,
   properties: {
     items: {
       type: 'array',
       items: {
         type: 'object',
+        additionalProperties: false,
         properties: {
           category: { type: 'string', enum: CATS },
           name: { type: 'string', description: '簡短好認的名稱，例如「深藍直筒牛仔褲」' },
@@ -262,6 +286,7 @@ export const STYLE_SYSTEM = `你是專業造型師，正在幫使用者建立「
 全部用繁體中文。`;
 export const STYLE_SCHEMA = {
   type: 'object',
+  additionalProperties: false,
   properties: {
     reply: { type: 'string', description: '對使用者說的話：目前理解的重點，加上確認問題' },
     name: { type: 'string' },
@@ -277,6 +302,7 @@ reply 內文要提到某件衣櫃單品時，只用它的 #id 指稱即可（例
 之後對方可能要求調整（例如換外套），每次都回傳調整後的完整一套。全部用繁體中文。`;
 export const OUTFIT_SCHEMA = {
   type: 'object',
+  additionalProperties: false,
   properties: {
     itemIds: { type: 'array', items: { type: 'string' }, description: '整套用到的衣櫃單品 id（含已選的），不要加 #' },
     reply: { type: 'string', description: '為什麼這樣搭、怎麼穿（紮法、捲袖、配色重點）' },
@@ -290,6 +316,7 @@ reply 內文要提到某件衣櫃單品時，只用它的 #id 指稱即可（例
 之後對方可能追問，每次都回傳完整欄位。全部用繁體中文。`;
 export const BUY_SCHEMA = {
   type: 'object',
+  additionalProperties: false,
   properties: {
     verdict: { type: 'string', enum: ['建議買', '可以考慮', '不建議'] },
     pairsWith: { type: 'array', items: { type: 'string' }, description: '衣櫃裡能跟它搭的單品 id，不要加 #' },

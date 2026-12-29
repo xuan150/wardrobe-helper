@@ -4,8 +4,10 @@ const $ = (s, r = document) => r.querySelector(s);
 const esc = s =>
   String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-const DEFAULTS = { repo: 'xuan150/wardrobe-data', model: 'gemini-3.8-flash' };
+const DEFAULTS = { repo: 'xuan150/wardrobe-data', model: 'google/gemini-3.8-flash' };
 let cfg = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('cfg') || '{}') };
+if (!cfg.model.includes('/')) cfg.model = `google/${cfg.model}`; // 以前直連 Gemini 時存的模型名稱
+delete cfg.geminiKey;
 let store = null, db = L.emptyDb(), sha = null;
 let tagsOpen = false; // 風格分頁標籤管理區的收合狀態，重畫時保留，才不會編輯完就收起來
 
@@ -123,9 +125,9 @@ async function connect() {
 
 // ---------- AI ----------
 
-const ai = (system, contents, schema) =>
-  L.askGemini({
-    key: cfg.geminiKey, model: cfg.model, system, contents, schema,
+const ai = (system, contents, schema, effort) =>
+  L.askAI({
+    key: cfg.orKey, model: cfg.model, effort, system, contents, schema,
     log(e) {
       addLog(`AI ${e.model}`, `${e.status} ${e.msg}（${e.images} 張圖，${e.kb} KB）`);
       if (e.status !== 200) busyLabel('AI 忙線中，自動重試／換備用模型…');
@@ -273,9 +275,9 @@ function closePick() {
 }
 
 const HELP = `<details class="help"><summary>怎麼拿到這兩把鑰匙？</summary>
-<p><b>Gemini API key</b>（免費，不用綁卡）</p>
-<ol><li>打開 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>，用個人 Google 帳號登入</li>
-<li>按「Create API key」，複製貼上</li></ol>
+<p><b>OpenRouter API key</b>（用多少算多少，建議設花費上限）</p>
+<ol><li>打開 <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener">openrouter.ai/settings/keys</a> 登入</li>
+<li>建立一把 key（sk-or- 開頭），複製貼上</li></ol>
 <p><b>GitHub token</b></p>
 <ol><li>打開 <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub 建立 token 的頁面</a></li>
 <li>名稱隨便取，到期日（Expiration）選最長</li>
@@ -285,7 +287,7 @@ const HELP = `<details class="help"><summary>怎麼拿到這兩把鑰匙？</sum
 <p class="hint">鑰匙只存在這台裝置。iPhone 請先「加入主畫面」，從圖示打開後再貼（主畫面 App 和 Safari 是分開存的）。換裝置時再貼一次就好，資料都在 GitHub 上。</p></details>`;
 
 const setupForm = () => `<form data-form="setup" class="stack">
-  <label>Gemini API key<input name="geminiKey" type="password" autocomplete="off" required value="${esc(cfg.geminiKey)}"></label>
+  <label>OpenRouter API key<input name="orKey" type="password" autocomplete="off" required value="${esc(cfg.orKey)}"></label>
   <label>GitHub token<input name="ghToken" type="password" autocomplete="off" required value="${esc(cfg.ghToken)}"></label>
   <label>資料 repo<input name="repo" required value="${esc(cfg.repo)}"></label>
   <label>AI 模型<input name="model" required value="${esc(cfg.model)}"></label>
@@ -480,15 +482,29 @@ function openStyleChat() {
 // ---------- 動作 ----------
 
 async function addPhotos(photos) {
-  const tagged = [];
-  for (let i = 0; i < photos.length; i += 6) {
-    busyLabel(`AI 辨識中（${i + 1}/${photos.length}）…`);
+  // 每 6 張一批、最多同時送 3 批；某批失敗不影響其他批
+  const tagList = db.tags.length ? db.tags.join('、') : '（目前還沒有任何標籤）';
+  const starts = photos.flatMap((_, i) => (i % 6 ? [] : [i])), queue = [...starts], done = {}, failed = [];
+  let finished = 0, firstError;
+  const progress = () => busyLabel(`AI 辨識中（完成 ${finished}/${photos.length}）…`);
+  const recognize = async i => {
     const batch = photos.slice(i, i + 6);
-    const tagList = db.tags.length ? db.tags.join('、') : '（目前還沒有任何標籤）';
     const parts = [{ text: `可用的風格標籤：${tagList}` }, ...batch.flatMap((p, k) => [{ text: `第 ${k + 1} 張：` }, L.imagePart(p.b64)])];
-    const { result } = await ai(L.TAG_SYSTEM, [{ role: 'user', parts }], L.TAG_SCHEMA);
-    batch.forEach((p, k) => tagged.push([p, result.items?.[k] || {}]));
-  }
+    try {
+      const { result } = await ai(L.TAG_SYSTEM, [{ role: 'user', parts }], L.TAG_SCHEMA, 'low');
+      done[i] = batch.map((p, k) => [p, result.items?.[k] || {}]);
+    } catch (e) {
+      firstError ??= e;
+      failed.push(`${i + 1}～${i + batch.length}`);
+      addLog(`辨識第 ${failed.at(-1)} 張`, e.message);
+    }
+    finished += batch.length;
+    progress();
+  };
+  progress();
+  await Promise.all([1, 2, 3].map(async () => { while (queue.length) await recognize(queue.shift()); }));
+  const tagged = starts.flatMap(i => done[i] || []); // 照原本的照片順序
+  if (!tagged.length) throw firstError;
 
   // AI 想用清單外的新標籤 → 讓使用者同意（全加或全不加，之後可在「風格」分頁刪）
   const proposed = [...new Set(tagged.flatMap(([, t]) => t.newTags || []).map(s => String(s).trim()).filter(Boolean))].filter(t => !db.tags.includes(t));
@@ -517,7 +533,8 @@ async function addPhotos(photos) {
     });
   }
   await save(`新增 ${tagged.length} 件單品`);
-  toast(`已加入 ${tagged.length} 件，點進去可以修改`);
+  if (failed.length) toast(`已加入 ${tagged.length} 件；第 ${failed.join('、')} 張辨識失敗，請重新選那幾張`, true);
+  else toast(`已加入 ${tagged.length} 件，點進去可以修改`);
 }
 
 async function compressAll(files, push) {
@@ -796,7 +813,7 @@ const FORM = {
     cfg = { ...cfg, ...f };
     localStorage.setItem('cfg', JSON.stringify(cfg));
     const ok = await busy('連線中…', async () => {
-      await L.checkGemini(cfg.geminiKey, cfg.model);
+      await L.checkAI(cfg.orKey, cfg.model);
       await connect();
       toast('連線成功');
       return true;
@@ -943,5 +960,5 @@ $('#sky').insertAdjacentHTML('beforeend', Array.from({ length: 18 }, (_, k) => {
   return `<i${dot ? ' class="o"' : ''} style="--x:${Math.random() * 100}%;--s:${dot ? 6 : 11 + Math.random() * 8}px;--c:${STAR_COLORS[k % 5]};--d:${d}s;--w:${-Math.random() * d}s;--sway:${-20 - Math.random() * 60}px"></i>`;
 }).join(''));
 
-if (cfg.ghToken && cfg.geminiKey) await busy('讀取衣櫃…', connect);
+if (cfg.ghToken && cfg.orKey) await busy('讀取衣櫃…', connect);
 render();

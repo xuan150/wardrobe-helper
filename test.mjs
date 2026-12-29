@@ -67,30 +67,45 @@ for (let i = 0; i < 200; i++) {
   assert(!taken.has(id));
   taken.add(id);
 }
-// askGemini：忙線重試、換備用模型、記下每次失敗（用假的 fetch）
+// askAI：忙線重試、逾時、換備用模型、記下每次失敗（用假的 fetch）
 {
   const realFetch = globalThis.fetch;
   const calls = [], logs = [], replies = [];
-  globalThis.fetch = async url => {
-    calls.push(url.match(/models\/([^:]+):/)[1]);
+  let sent;
+  globalThis.fetch = async (url, { body, signal }) => {
+    sent = JSON.parse(body);
+    calls.push(sent.model);
     const [status, j] = replies.shift();
+    if (status === 'hang') return new Promise((_, no) => signal.addEventListener('abort', () => no(signal.reason)));
     return new Response(JSON.stringify(j), { status });
   };
-  const ask = (log = () => {}) => L.askGemini({ key: 'k', model: 'main', system: 's', contents, schema: {}, log, retryDelay: 0 });
+  const ask = (log = () => {}, more = {}) => L.askAI({ ...more, key: 'k', model: 'main', system: 's', contents, schema: {}, log, retryDelay: 0 });
   const contents = [{ role: 'user', parts: [{ text: 'hi' }, L.imagePart('AAAA')] }];
 
   replies.push(
     [503, { error: { message: 'high demand' } }], // 主要模型
     [503, { error: { message: 'high demand' } }], // 主要模型重試一次
     [429, { error: { message: 'quota' } }], // 備用 1 額度用完 → 直接換
-    [200, { candidates: [{ content: { parts: [{ text: '想一下', thought: true }, { text: '{"ok":1}', thoughtSignature: 'sig' }] } }] }],
+    [200, { choices: [{ message: { content: '{"ok":1}', reasoning: '想一下' } }] }],
   );
   const r = await ask(e => logs.push(e));
   assert.deepEqual(calls, ['main', 'main', ...L.FALLBACK_MODELS]);
   assert.deepEqual(r.result, { ok: 1 });
-  assert.deepEqual(r.content, { role: 'model', parts: [{ text: '{"ok":1}' }] }); // 思考內容和簽章已拿掉
+  assert.deepEqual(r.content, { role: 'assistant', parts: [{ text: '{"ok":1}' }] }); // 不含思考內容
+  assert.deepEqual(sent.messages[1].content[1], { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AAAA' } });
+  assert(!('reasoning' in sent)); // 沒指定就用模型預設的思考程度
   assert.deepEqual(logs.map(e => e.status), [503, 503, 429, 200]);
   assert.equal(logs[0].images, 1);
+
+  calls.length = logs.length = 0; // 逾時、HTTP 200 包著錯誤：都換下一個模型
+  const good = [200, { choices: [{ message: { content: '{"ok":2}' } }] }];
+  const alive = setTimeout(() => {}, 5000); // AbortSignal.timeout 不會讓 node 保持執行
+  replies.push(['hang'], [200, { error: { code: 429, message: 'rate' } }], good);
+  assert.deepEqual((await ask(e => logs.push(e), { timeout: 20, effort: 'low' })).result, { ok: 2 });
+  clearTimeout(alive);
+  assert.deepEqual(calls, ['main', ...L.FALLBACK_MODELS]);
+  assert.deepEqual(logs.map(e => e.status), [408, 429, 200]);
+  assert.deepEqual(sent.reasoning, { effort: 'low' });
 
   calls.length = 0; // 請求本身有錯（400）：不換模型，直接報錯
   replies.push([400, { error: { message: 'bad field' } }]);
